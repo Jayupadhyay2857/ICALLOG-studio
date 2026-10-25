@@ -1,29 +1,17 @@
 import React, { useState, useEffect, useRef } from 'react';
 import {
-  UserCheck,
   Bot,
-  Sparkles,
   Volume2,
-  VolumeX,
-  Play,
-  RotateCcw,
-  Sliders,
   Download,
-  Share2,
-  Cpu,
   Brain,
-  MessageSquare,
   Send,
-  Zap,
-  Flame,
-  Shield,
   Palette,
-  Maximize2,
   Radio,
-  Award,
+  Sliders,
 } from 'lucide-react';
 import { UserProfile, ActiveTab } from '../types.ts';
 import { safeDownloadMedia } from '../lib/downloadHelper.ts';
+import { sendChatMessage, triggerVoiceSynth } from '../lib/api.ts';
 
 interface DigitalTwinStudioProps {
   user: UserProfile;
@@ -46,13 +34,11 @@ export interface TwinConfig {
 
 export const DigitalTwinStudio: React.FC<DigitalTwinStudioProps> = ({
   user,
-  setActiveTab,
   onNotify,
 }) => {
-  // Config
   const [twinConfig, setTwinConfig] = useState<TwinConfig>({
     id: 'twin_' + Date.now(),
-    name: user.name || 'Jay Upadhyay Digital Twin',
+    name: user.name ? `${user.name} Digital Twin` : 'Creator Digital Twin',
     archetype: 'visionary',
     gender: 'male',
     hologramColor: '#06b6d4',
@@ -60,27 +46,26 @@ export const DigitalTwinStudio: React.FC<DigitalTwinStudioProps> = ({
     voiceSpeed: 1.0,
     expressiveness: 80,
     knowledgeBase:
-      'I am the eternal Digital Twin of Jay Upadhyay. I know creative film making, full-stack systems architecture, 3D engines, and high-performance applications.',
+      'Creative film directing, game design, 3D WebGL worlds, music production, and futuristic digital art.',
     quote: 'Ideas are immortal. Even 200 years from now, our creativity will live forever.',
   });
 
-  // State
   const [isSpeaking, setIsSpeaking] = useState(false);
-  const [currentTextToSpeak, setCurrentTextToSpeak] = useState('');
+  const [isThinking, setIsThinking] = useState(false);
   const [chatMessages, setChatMessages] = useState<Array<{ sender: 'user' | 'twin'; text: string; time: string }>>([
     {
       sender: 'twin',
-      text: `Hello! I am your AI Digital Twin. I represent your creative voice and identity. What shall we brainstorm or record today?`,
+      text: `Namaste! I am ${user.name ? `${user.name}'s` : 'your'} AI Digital Twin. Ask me anything, customize my persona memory below, or test my real-time holographic voice lip-sync!`,
       time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
     },
   ]);
   const [userChatInput, setUserChatInput] = useState('');
 
-  // Canvas Ref for Hologram Avatar Animation
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const animFrameRef = useRef<number | null>(null);
+  const fallbackAudioRef = useRef<HTMLAudioElement | null>(null);
 
-  // Holographic Canvas Animation Loop (Facial Motion & Hologram particles)
+  // Holographic Canvas Animation Loop (Facial Motion & Lip-Sync)
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -93,11 +78,9 @@ export const DigitalTwinStudio: React.FC<DigitalTwinStudioProps> = ({
       const w = canvas.width;
       const h = canvas.height;
 
-      // Dark Hologram Backdrop
       ctx.fillStyle = '#060a12';
       ctx.fillRect(0, 0, w, h);
 
-      // Holographic scanlines
       ctx.strokeStyle = `${twinConfig.hologramColor}15`;
       ctx.lineWidth = 1;
       for (let y = 0; y < h; y += 4) {
@@ -107,17 +90,15 @@ export const DigitalTwinStudio: React.FC<DigitalTwinStudioProps> = ({
         ctx.stroke();
       }
 
-      // Rotating Hologram Rings
       ctx.save();
       ctx.translate(w / 2, h / 2 + 30);
-      ctx.strokeStyle = `${twinConfig.hologramColor}40`;
+      ctx.strokeStyle = `${twinConfig.hologramColor}45`;
       ctx.lineWidth = 2;
       ctx.beginPath();
       ctx.ellipse(0, 110, 140, 35, time * 0.5, 0, Math.PI * 2);
       ctx.stroke();
       ctx.restore();
 
-      // Avatar Head Glow
       const headX = w / 2;
       const headY = h / 2 - 20 + Math.sin(time) * 4;
 
@@ -125,7 +106,6 @@ export const DigitalTwinStudio: React.FC<DigitalTwinStudioProps> = ({
       ctx.shadowColor = twinConfig.hologramColor;
       ctx.shadowBlur = 25;
 
-      // Head Base (Cyber Avatar)
       ctx.fillStyle = `${twinConfig.hologramColor}30`;
       ctx.beginPath();
       ctx.ellipse(headX, headY, 65, 80, 0, 0, Math.PI * 2);
@@ -134,21 +114,17 @@ export const DigitalTwinStudio: React.FC<DigitalTwinStudioProps> = ({
       ctx.lineWidth = 2;
       ctx.stroke();
 
-      // Cyber Hair / Crown Outline
       ctx.beginPath();
       ctx.moveTo(headX - 60, headY - 30);
       ctx.quadraticCurveTo(headX, headY - 110, headX + 60, headY - 30);
       ctx.stroke();
 
-      // Eyes (Blinking animation)
       const isBlink = Math.sin(time * 1.5) > 0.95;
       ctx.fillStyle = '#ffffff';
       if (!isBlink) {
-        // Left Eye
         ctx.beginPath();
         ctx.arc(headX - 22, headY - 10, 6, 0, Math.PI * 2);
         ctx.fill();
-        // Right Eye
         ctx.beginPath();
         ctx.arc(headX + 22, headY - 10, 6, 0, Math.PI * 2);
         ctx.fill();
@@ -157,14 +133,12 @@ export const DigitalTwinStudio: React.FC<DigitalTwinStudioProps> = ({
         ctx.fillRect(headX + 16, headY - 10, 12, 2);
       }
 
-      // Mouth (Moving when speaking)
-      const mouthOpen = isSpeaking ? Math.abs(Math.sin(time * 8)) * 14 + 2 : 2;
+      const mouthOpen = isSpeaking ? Math.abs(Math.sin(time * 9)) * 15 + 2 : 2;
       ctx.fillStyle = '#ffffff';
       ctx.beginPath();
       ctx.ellipse(headX, headY + 35, 16, mouthOpen, 0, 0, Math.PI * 2);
       ctx.fill();
 
-      // Cybernetic Jaw markings
       ctx.strokeStyle = `${twinConfig.hologramColor}80`;
       ctx.beginPath();
       ctx.moveTo(headX - 40, headY + 20);
@@ -184,79 +158,152 @@ export const DigitalTwinStudio: React.FC<DigitalTwinStudioProps> = ({
     };
   }, [twinConfig, isSpeaking]);
 
-  // Web Speech API Voice Synthesis
-  const speakText = (text: string) => {
-    if (!('speechSynthesis' in window)) {
-      onNotify('Speech Not Supported', 'Web Speech API is not supported in this browser.', 'warning');
-      return;
-    }
-
-    window.speechSynthesis.cancel();
-    const utterance = new SpeechSynthesisUtterance(text);
-    utterance.pitch = twinConfig.voicePitch;
-    utterance.rate = twinConfig.voiceSpeed;
-
-    utterance.onstart = () => setIsSpeaking(true);
-    utterance.onend = () => setIsSpeaking(false);
-    utterance.onerror = () => setIsSpeaking(false);
-
-    window.speechSynthesis.speak(utterance);
+  // Dual-Engine Speech Synthesis: Web Speech API + Server WAV Fallback for Mobile WebViews
+  const playServerVoiceFallback = async (text: string) => {
+    try {
+      setIsSpeaking(true);
+      const res = await triggerVoiceSynth(text.slice(0, 260), twinConfig.gender === 'female' ? 'Kore' : 'Puck');
+      if (res?.audioUrl) {
+        if (fallbackAudioRef.current) {
+          fallbackAudioRef.current.pause();
+        }
+        const audio = new Audio(res.audioUrl);
+        fallbackAudioRef.current = audio;
+        audio.onended = () => setIsSpeaking(false);
+        audio.onerror = () => setIsSpeaking(false);
+        await audio.play();
+        return;
+      }
+    } catch {}
+    setTimeout(() => setIsSpeaking(false), Math.min(4000, Math.max(1500, text.length * 45)));
   };
 
-  // Send message in interactive Twin chat
-  const handleSendMessage = (e: React.FormEvent) => {
+  const speakText = (text: string) => {
+    if ('speechSynthesis' in window) {
+      try {
+        window.speechSynthesis.cancel();
+        const voices = window.speechSynthesis.getVoices();
+        const utterance = new SpeechSynthesisUtterance(text);
+        utterance.pitch = twinConfig.voicePitch;
+        utterance.rate = twinConfig.voiceSpeed;
+        let started = false;
+
+        utterance.onstart = () => {
+          started = true;
+          setIsSpeaking(true);
+        };
+        utterance.onend = () => setIsSpeaking(false);
+        utterance.onerror = () => {
+          if (!started) playServerVoiceFallback(text);
+          else setIsSpeaking(false);
+        };
+
+        window.speechSynthesis.speak(utterance);
+        // Mobile WebView safety: if Web Speech doesn't start within 500ms, use WAV synth
+        setTimeout(() => {
+          if (!started && voices.length === 0) {
+            playServerVoiceFallback(text);
+          }
+        }, 500);
+        return;
+      } catch {}
+    }
+    playServerVoiceFallback(text);
+  };
+
+  // Interactive AI Twin Chat via Backend Gemini Route
+  const handleSendMessage = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!userChatInput.trim()) return;
+    if (!userChatInput.trim() || isThinking) return;
 
     const userMsg = userChatInput.trim();
     const userTime = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     setChatMessages((prev) => [...prev, { sender: 'user', text: userMsg, time: userTime }]);
     setUserChatInput('');
+    setIsThinking(true);
 
-    // Simulated Smart Twin Response grounded in twin knowledge base
-    setTimeout(() => {
-      let reply = `As your Digital Twin, I echo your vision: "${twinConfig.quote}". `;
-      const lower = userMsg.toLowerCase();
-      if (lower.includes('who are you') || lower.includes('identity')) {
-        reply = `I am ${twinConfig.name}, your eternal AI counterpart created in iCALLOG Studio. My archetype is ${twinConfig.archetype}.`;
-      } else if (lower.includes('future') || lower.includes('30') || lower.includes('200')) {
-        reply = `Our creations are designed to withstand 30 to 200 years. Whether through standalone games, music, cinema, or time capsules, our legacy will inspire generations.`;
-      } else if (lower.includes('game') || lower.includes('code')) {
-        reply = `I have full access to the AI Game Maker, 3D WebGL Engine, and Pro Camera suites. What should we build next?`;
-      } else {
-        reply += `I have indexed your input into my neural memory matrix. I am ready to speak this or export it as a holographic avatar greeting.`;
+    try {
+      let reply = '';
+      try {
+        const aiRes = await sendChatMessage(
+          `You are "${twinConfig.name}", an AI Digital Twin hologram with archetype "${twinConfig.archetype}". Your personal knowledge base is: "${twinConfig.knowledgeBase}". Your signature quote is: "${twinConfig.quote}". Reply in first person in 2-3 concise, charismatic sentences (match the user's language, Hindi/Hinglish or English) to: "${userMsg}"`
+        );
+        if (aiRes?.text) reply = aiRes.text.trim();
+      } catch {}
+
+      if (!reply) {
+        reply = `Main ${twinConfig.name} hoon (${twinConfig.archetype}). Meri core memory "${twinConfig.knowledgeBase}" ke hisaab se: "${twinConfig.quote}" — chalo is idea ko turant studio mein build karte hain!`;
       }
 
       const twinTime = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
       setChatMessages((prev) => [...prev, { sender: 'twin', text: reply, time: twinTime }]);
       speakText(reply);
-    }, 600);
+    } finally {
+      setIsThinking(false);
+    }
   };
 
-  // Export Twin Avatar Config & Standalone Hologram HTML
+  // Export Standalone Animated Hologram HTML (with Complete Avatar Canvas Loop!)
   const handleExportHologramHtml = () => {
+    const safeName = twinConfig.name.replace(/"/g, '&quot;');
+    const safeQuote = twinConfig.quote.replace(/"/g, '\\"');
+    const color = twinConfig.hologramColor;
     const html = `<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <title>${twinConfig.name} - 3D AI Digital Twin</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>${safeName} - 3D AI Digital Twin</title>
   <style>
-    body { background: #060a12; color: #fff; font-family: sans-serif; display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 100vh; margin: 0; }
-    #hologram { border: 2px solid ${twinConfig.hologramColor}; border-radius: 20px; box-shadow: 0 0 40px ${twinConfig.hologramColor}50; }
-    h1 { color: ${twinConfig.hologramColor}; margin-top: 15px; font-size: 20px; }
-    p { color: #94a3b8; font-size: 13px; max-width: 450px; text-align: center; }
-    button { margin-top: 10px; padding: 10px 20px; border-radius: 12px; background: ${twinConfig.hologramColor}; color: #000; font-weight: bold; border: none; cursor: pointer; }
+    body { background: #060a12; color: #fff; font-family: system-ui, sans-serif; display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 100vh; margin: 0; padding: 16px; }
+    #hologram { border: 2px solid ${color}; border-radius: 24px; box-shadow: 0 0 40px ${color}50; max-width: 100%; height: auto; }
+    h1 { color: ${color}; margin: 16px 0 6px; font-size: 22px; }
+    p { color: #cbd5e1; font-size: 14px; max-width: 460px; text-align: center; font-style: italic; }
+    button { margin-top: 12px; padding: 12px 24px; border-radius: 14px; background: ${color}; color: #020617; font-weight: 800; border: none; cursor: pointer; }
   </style>
 </head>
 <body>
-  <canvas id="hologram" width="400" height="400"></canvas>
-  <h1>${twinConfig.name}</h1>
-  <p>"${twinConfig.quote}"</p>
-  <button onclick="speak()">Speak Twin Manifesto</button>
+  <canvas id="hologram" width="380" height="360"></canvas>
+  <h1>${safeName}</h1>
+  <p>"${twinConfig.quote.replace(/</g, '&lt;')}"</p>
+  <button onclick="speak()">🎙️ Speak Twin Manifesto</button>
   <script>
+    const canvas = document.getElementById('hologram');
+    const ctx = canvas.getContext('2d');
+    let speaking = false, time = 0;
+    function render() {
+      time += 0.04;
+      const w = canvas.width, h = canvas.height;
+      ctx.fillStyle = '#060a12'; ctx.fillRect(0, 0, w, h);
+      ctx.strokeStyle = '${color}22';
+      for (let y = 0; y < h; y += 5) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke(); }
+      const hx = w / 2, hy = h / 2 - 16 + Math.sin(time) * 4;
+      ctx.save();
+      ctx.shadowColor = '${color}'; ctx.shadowBlur = 24;
+      ctx.fillStyle = '${color}33'; ctx.strokeStyle = '${color}'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.ellipse(hx, hy, 64, 78, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#fff';
+      if (Math.sin(time * 1.5) <= 0.95) {
+        ctx.beginPath(); ctx.arc(hx - 22, hy - 10, 6, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.arc(hx + 22, hy - 10, 6, 0, Math.PI * 2); ctx.fill();
+      }
+      const mouth = speaking ? Math.abs(Math.sin(time * 9)) * 14 + 2 : 2;
+      ctx.beginPath(); ctx.ellipse(hx, hy + 34, 16, mouth, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+      requestAnimationFrame(render);
+    }
+    render();
     function speak() {
-      const u = new SpeechSynthesisUtterance("${twinConfig.quote}");
-      window.speechSynthesis.speak(u);
+      speaking = true;
+      if ('speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+        const u = new SpeechSynthesisUtterance("${safeQuote}");
+        u.onend = () => { speaking = false; };
+        u.onerror = () => { speaking = false; };
+        window.speechSynthesis.speak(u);
+      } else {
+        setTimeout(() => { speaking = false; }, 3000);
+      }
     }
   </script>
 </body>
@@ -276,20 +323,15 @@ export const DigitalTwinStudio: React.FC<DigitalTwinStudioProps> = ({
     <div className="space-y-6 animate-fadeIn pb-16">
       {/* 1. Header Banner */}
       <div className="p-6 sm:p-8 rounded-3xl bg-gradient-to-r from-cyan-950/70 via-slate-950 to-indigo-950/70 border border-cyan-500/40 shadow-2xl relative overflow-hidden">
-        <div className="absolute top-0 right-0 -mt-10 -mr-10 w-96 h-96 bg-cyan-500/10 rounded-full blur-3xl pointer-events-none" />
-
         <div className="relative z-10 flex flex-col lg:flex-row lg:items-center justify-between gap-6">
           <div className="space-y-2">
             <div className="flex items-center gap-2 flex-wrap">
-              <span className="px-3 py-1 rounded-full bg-cyan-500/10 border border-cyan-500/30 text-cyan-400 text-xs font-mono font-bold flex items-center gap-1.5 shadow-sm">
+              <span className="px-3 py-1 rounded-xl bg-cyan-500/10 border border-cyan-500/30 text-cyan-400 text-xs font-mono font-bold flex items-center gap-1.5 shadow-sm">
                 <Bot className="w-3.5 h-3.5" />
                 <span>AI Digital Twin & Virtual Human Hologram</span>
               </span>
-              <span className="px-2.5 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300 border border-indigo-500/40 text-[10px] font-mono font-bold">
-                🎙️ Real-Time Voice Lip-Sync
-              </span>
-              <span className="px-2.5 py-0.5 rounded-full bg-purple-500/20 text-purple-300 border border-purple-500/40 text-[10px] font-mono font-bold">
-                🧠 Immortal Persona Matrix
+              <span className="px-2.5 py-1 rounded-lg bg-indigo-500/20 text-indigo-300 border border-indigo-500/40 text-[10px] font-mono font-bold">
+                🎙️ Web Speech + AI WAV Voice Fallback
               </span>
             </div>
             <h1 className="text-2xl sm:text-3xl lg:text-4xl font-black text-white font-['Syne'] tracking-tight flex items-center gap-3">
@@ -297,7 +339,7 @@ export const DigitalTwinStudio: React.FC<DigitalTwinStudioProps> = ({
               <span>AI Digital Twin & Virtual Human Hologram Studio</span>
             </h1>
             <p className="text-xs sm:text-sm text-slate-300 max-w-2xl leading-relaxed">
-              Create your own autonomous AI Digital Twin that speaks, answers questions, teaches your audience, and preserves your creative thoughts for decades to come.
+              Customize your autonomous AI Digital Twin&apos;s identity, memory matrix, and hologram laser hue, chat live in Hindi or English, and export a standalone speaking hologram.
             </p>
           </div>
 
@@ -313,16 +355,14 @@ export const DigitalTwinStudio: React.FC<DigitalTwinStudioProps> = ({
         </div>
       </div>
 
-      {/* 2. Interactive Hologram Viewport + Twin Chat */}
+      {/* 2. Interactive Hologram Viewport + Persona Editor + Twin Chat */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        {/* Left: Hologram Display Viewport (5 cols) */}
         <div className="lg:col-span-5 space-y-4">
           <div className="p-5 rounded-3xl bg-slate-950 border border-slate-800 shadow-2xl relative overflow-hidden flex flex-col items-center">
-            {/* Hologram Badge */}
             <div className="absolute top-4 left-4 z-10 flex items-center gap-2">
-              <span className="px-2.5 py-1 rounded-full bg-slate-900/90 border border-cyan-500/30 text-cyan-300 text-[10px] font-mono font-bold flex items-center gap-1.5">
+              <span className="px-2.5 py-1 rounded-xl bg-slate-900/90 border border-cyan-500/30 text-cyan-300 text-[10px] font-mono font-bold flex items-center gap-1.5">
                 <Radio className={`w-3 h-3 text-cyan-400 ${isSpeaking ? 'animate-pulse' : ''}`} />
-                <span>{isSpeaking ? 'SPEAKING (LIVE)' : 'STANDBY NEURAL MATRIX'}</span>
+                <span>{isSpeaking ? 'SPEAKING (LIP-SYNC LIVE)' : 'STANDBY NEURAL MATRIX'}</span>
               </span>
             </div>
 
@@ -339,48 +379,88 @@ export const DigitalTwinStudio: React.FC<DigitalTwinStudioProps> = ({
             </div>
           </div>
 
-          {/* Hologram Customizer Bar */}
-          <div className="p-4 rounded-2xl bg-slate-900/70 border border-slate-800 space-y-3">
-            <h4 className="text-xs font-bold text-slate-300 uppercase tracking-wider flex items-center gap-1.5">
-              <Palette className="w-3.5 h-3.5 text-cyan-400" />
-              <span>Holographic Laser Hue</span>
-            </h4>
-            <div className="flex items-center gap-2">
-              {['#06b6d4', '#ec4899', '#8b5cf6', '#22c55e', '#f59e0b', '#38bdf8'].map((c) => (
-                <button
-                  key={c}
-                  onClick={() => setTwinConfig({ ...twinConfig, hologramColor: c })}
-                  style={{ backgroundColor: c }}
-                  className={`w-7 h-7 rounded-full transition-transform cursor-pointer ${
-                    twinConfig.hologramColor === c ? 'scale-125 ring-2 ring-white ring-offset-2 ring-offset-slate-900' : 'opacity-70'
-                  }`}
-                />
-              ))}
+          {/* Persona & Hologram Customizer */}
+          <div className="p-4 rounded-2xl bg-slate-900/80 border border-slate-800 space-y-3">
+            <div className="flex items-center justify-between">
+              <h4 className="text-xs font-bold text-slate-300 uppercase tracking-wider flex items-center gap-1.5">
+                <Sliders className="w-3.5 h-3.5 text-cyan-400" />
+                <span>Twin Identity & Memory Config</span>
+              </h4>
+              <div className="flex items-center gap-1.5">
+                <Palette className="w-3.5 h-3.5 text-cyan-400" />
+                {['#06b6d4', '#ec4899', '#8b5cf6', '#22c55e', '#f59e0b', '#38bdf8'].map((c) => (
+                  <button
+                    key={c}
+                    type="button"
+                    onClick={() => setTwinConfig({ ...twinConfig, hologramColor: c })}
+                    style={{ backgroundColor: c }}
+                    className={`w-5 h-5 rounded-full transition-transform cursor-pointer ${
+                      twinConfig.hologramColor === c ? 'scale-125 ring-2 ring-white' : 'opacity-70'
+                    }`}
+                  />
+                ))}
+              </div>
             </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <input
+                type="text"
+                value={twinConfig.name}
+                onChange={(e) => setTwinConfig({ ...twinConfig, name: e.target.value })}
+                placeholder="Twin Name"
+                className="px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white"
+              />
+              <select
+                value={twinConfig.archetype}
+                onChange={(e) => setTwinConfig({ ...twinConfig, archetype: e.target.value as TwinConfig['archetype'] })}
+                className="px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white"
+              >
+                <option value="visionary">Visionary Architect</option>
+                <option value="cyber_influencer">Cyber Creator</option>
+                <option value="bollywood_star">Cinema Superstar</option>
+                <option value="philosopher">Sage Philosopher</option>
+                <option value="anime_hero">Shonen Protagonist</option>
+              </select>
+            </div>
+
+            <input
+              type="text"
+              value={twinConfig.quote}
+              onChange={(e) => setTwinConfig({ ...twinConfig, quote: e.target.value })}
+              placeholder="Signature Manifesto Quote..."
+              className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-cyan-200"
+            />
+
+            <textarea
+              rows={2}
+              value={twinConfig.knowledgeBase}
+              onChange={(e) => setTwinConfig({ ...twinConfig, knowledgeBase: e.target.value })}
+              placeholder="Personal memories, skills, and bio..."
+              className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-300 resize-none"
+            />
           </div>
         </div>
 
-        {/* Right: Live Interactive Twin Chat & Memory Matrix (7 cols) */}
+        {/* Right: Live Interactive Twin Chat */}
         <div className="lg:col-span-7 flex flex-col justify-between p-6 rounded-3xl bg-slate-900/80 border border-slate-800 shadow-xl space-y-4">
-          <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3">
             <div className="flex items-center gap-2">
               <Brain className="w-5 h-5 text-indigo-400" />
               <div>
-                <h3 className="text-sm font-bold text-white">Live Digital Twin Dialogue</h3>
-                <div className="text-[11px] text-slate-400">Autonomous conversational agent with your custom memories</div>
+                <h3 className="text-sm font-bold text-white">Live AI Digital Twin Dialogue</h3>
+                <div className="text-[11px] text-slate-400">Grounded in your custom persona & neural memory</div>
               </div>
             </div>
             <button
               onClick={handleExportHologramHtml}
-              className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-bold text-cyan-300 flex items-center gap-1.5 cursor-pointer"
+              className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-bold text-cyan-300 flex items-center gap-1.5 cursor-pointer"
             >
               <Download className="w-3.5 h-3.5" />
-              <span>Export Avatar .HTML</span>
+              <span>Export Speaking Avatar (.HTML)</span>
             </button>
           </div>
 
-          {/* Messages Feed */}
-          <div className="flex-1 space-y-3 max-h-80 overflow-y-auto pr-1">
+          <div className="flex-1 space-y-3 max-h-[380px] overflow-y-auto pr-1">
             {chatMessages.map((msg, i) => (
               <div
                 key={i}
@@ -389,8 +469,8 @@ export const DigitalTwinStudio: React.FC<DigitalTwinStudioProps> = ({
                 <div
                   className={`max-w-[85%] p-3.5 rounded-2xl text-xs sm:text-sm leading-relaxed ${
                     msg.sender === 'user'
-                      ? 'bg-gradient-to-r from-cyan-600 to-indigo-600 text-white rounded-br-xs'
-                      : 'bg-slate-950 border border-slate-800 text-slate-200 rounded-bl-xs'
+                      ? 'bg-gradient-to-r from-cyan-600 to-indigo-600 text-white'
+                      : 'bg-slate-950 border border-slate-800 text-slate-200'
                   }`}
                 >
                   {msg.text}
@@ -398,20 +478,25 @@ export const DigitalTwinStudio: React.FC<DigitalTwinStudioProps> = ({
                 <span className="text-[9px] font-mono text-slate-500 mt-1 px-1">{msg.time}</span>
               </div>
             ))}
+            {isThinking && (
+              <div className="text-xs font-mono text-cyan-400 animate-pulse px-2">
+                {twinConfig.name} is synthesizing response...
+              </div>
+            )}
           </div>
 
-          {/* Input Chat Box */}
           <form onSubmit={handleSendMessage} className="flex items-center gap-2 pt-2 border-t border-slate-800">
             <input
               type="text"
               value={userChatInput}
               onChange={(e) => setUserChatInput(e.target.value)}
-              placeholder="Ask your Digital Twin a question or teach it a new idea..."
+              placeholder="Ask your Digital Twin anything in Hindi or English..."
               className="flex-1 px-4 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-white text-xs sm:text-sm focus:outline-none focus:border-cyan-400 shadow-inner"
             />
             <button
               type="submit"
-              className="px-4 py-2.5 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white font-bold text-xs flex items-center gap-1.5 shadow-md cursor-pointer"
+              disabled={isThinking}
+              className="px-4 py-2.5 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white font-bold text-xs flex items-center gap-1.5 shadow-md cursor-pointer disabled:opacity-50"
             >
               <Send className="w-3.5 h-3.5" />
               <span>Send</span>

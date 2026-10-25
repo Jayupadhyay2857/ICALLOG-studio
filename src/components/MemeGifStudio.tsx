@@ -28,6 +28,8 @@ import { UserProfile } from '../types.ts';
 import { ExplicitStudioToolbar } from './ExplicitStudioToolbar.tsx';
 import { UniversalMediaCaptureToolbar } from './UniversalMediaCaptureToolbar.tsx';
 import { ExplicitGenre } from '../lib/explicitEngine.ts';
+import { safeDownloadMedia } from '../lib/downloadHelper.ts';
+import { sendChatMessage, triggerImageGen } from '../lib/api.ts';
 import {
   SocialPlatformEditingToolbar,
   EditingState,
@@ -115,6 +117,59 @@ export const MemeGifStudio: React.FC<MemeGifStudioProps> = ({ user, setActiveTab
   const [gifLoopType, setGifLoopType] = useState<'infinite' | 'bounce'>('infinite');
   const [isGeneratingGif, setIsGeneratingGif] = useState<boolean>(false);
   const [generatedGifUrl, setGeneratedGifUrl] = useState<string | null>(null);
+  const [generatedGifIsVideo, setGeneratedGifIsVideo] = useState<boolean>(false);
+
+  const playMemeSoundEffect = (sfxId: string) => {
+    try {
+      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      const ctx = new AudioCtx();
+      const now = ctx.currentTime;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+
+      if (sfxId === 'vine_boom') {
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(135, now);
+        osc.frequency.exponentialRampToValueAtTime(28, now + 0.65);
+        gain.gain.setValueAtTime(0.8, now);
+        gain.gain.exponentialRampToValueAtTime(0.01, now + 0.7);
+        osc.start(now);
+        osc.stop(now + 0.72);
+      } else if (sfxId === 'airhorn') {
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(480, now);
+        osc.frequency.linearRampToValueAtTime(530, now + 0.45);
+        gain.gain.setValueAtTime(0.35, now);
+        gain.gain.exponentialRampToValueAtTime(0.01, now + 0.5);
+        osc.start(now);
+        osc.stop(now + 0.52);
+      } else if (sfxId === 'bruh') {
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(165, now);
+        osc.frequency.linearRampToValueAtTime(110, now + 0.38);
+        gain.gain.setValueAtTime(0.5, now);
+        gain.gain.exponentialRampToValueAtTime(0.01, now + 0.42);
+        osc.start(now);
+        osc.stop(now + 0.45);
+      } else {
+        const notes = sfxId === 'curb' ? [392, 440, 494, 523] : sfxId === 'oh_no' ? [523, 494, 440, 392] : [330, 440, 554, 659];
+        notes.forEach((freq, i) => {
+          const o = ctx.createOscillator();
+          const g = ctx.createGain();
+          o.type = 'square';
+          o.frequency.setValueAtTime(freq, now + i * 0.11);
+          g.gain.setValueAtTime(0.18, now + i * 0.11);
+          g.gain.exponentialRampToValueAtTime(0.01, now + i * 0.11 + 0.1);
+          o.connect(g);
+          g.connect(ctx.destination);
+          o.start(now + i * 0.11);
+          o.stop(now + i * 0.11 + 0.1);
+        });
+      }
+    } catch {}
+  };
 
   // Social Platform Editing Toolbar State
   const [editingState, setEditingState] = useState<EditingState>({
@@ -211,7 +266,8 @@ export const MemeGifStudio: React.FC<MemeGifStudioProps> = ({ user, setActiveTab
       const blob = new Blob(recordedChunksRef.current, { type: 'video/webm' });
       const url = URL.createObjectURL(blob);
       setRecordedVideoUrl(url);
-      setGeneratedGifUrl(url); // Also use as animated GIF source
+      setGeneratedGifUrl(url);
+      setGeneratedGifIsVideo(true);
       setIsRecordingVideo(false);
       if (onNotify) {
         onNotify('Video Clip Recorded', `${maxDurationSec}s camera clip ready for GIF creation!`, 'success');
@@ -244,6 +300,7 @@ export const MemeGifStudio: React.FC<MemeGifStudioProps> = ({ user, setActiveTab
     } else if (file.type.startsWith('video/')) {
       setRecordedVideoUrl(fileUrl);
       setGeneratedGifUrl(fileUrl);
+      setGeneratedGifIsVideo(true);
       setActiveTab('gif_animator');
       if (onNotify) {
         onNotify('Video Loaded', `${file.name} imported for GIF Creation!`, 'success');
@@ -264,7 +321,10 @@ export const MemeGifStudio: React.FC<MemeGifStudioProps> = ({ user, setActiveTab
 
     const img = new Image();
     img.crossOrigin = 'anonymous';
-    img.src = selectedImage;
+    img.src =
+      selectedImage.startsWith('http') && !selectedImage.includes('/api/ai/image-proxy')
+        ? `/api/ai/image-proxy?url=${encodeURIComponent(selectedImage)}`
+        : selectedImage;
     img.onload = () => {
       canvas.width = img.width || 800;
       canvas.height = img.height || 800;
@@ -321,32 +381,83 @@ export const MemeGifStudio: React.FC<MemeGifStudioProps> = ({ user, setActiveTab
     };
   }, [selectedImage, topText, bottomText, fontSize, textColor, textOutlineColor, isUppercase, fontFamily, isFreeTier]);
 
-  // Convert Meme to GIF / High-Res PNG
+  // Convert Meme to High-Res PNG
   const handleExportMemeImage = () => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const url = canvas.toDataURL('image/png');
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `icallog_meme_${editingState.selectedPlatform.id}_${Date.now()}.png`;
-    a.click();
-    if (onNotify) {
-      onNotify('Meme Downloaded', 'Watermark-free HD Meme saved to device!', 'success');
+    try {
+      const url = canvas.toDataURL('image/png');
+      safeDownloadMedia(url, `icallog_meme_${editingState.selectedPlatform.id}_${Date.now()}.png`, {
+        type: 'image',
+        onSuccess: () => onNotify && onNotify('Meme Downloaded', 'HD Meme saved to your device!', 'success'),
+      });
+    } catch {
+      safeDownloadMedia(selectedImage, `icallog_meme_${Date.now()}.png`, { type: 'image' });
     }
   };
 
   const handleGenerateGifAnimation = () => {
+    const srcCanvas = canvasRef.current;
+    if (!srcCanvas) return;
     setIsGeneratingGif(true);
-    setTimeout(() => {
-      setIsGeneratingGif(false);
-      const canvas = canvasRef.current;
-      if (canvas) {
-        setGeneratedGifUrl(canvas.toDataURL('image/gif'));
-      }
-      if (onNotify) {
-        onNotify('GIF Created', `Animated GIF rendered at ${gifFrameRate} FPS!`, 'success');
-      }
-    }, 1500);
+
+    const animCanvas = document.createElement('canvas');
+    animCanvas.width = 640;
+    animCanvas.height = 640;
+    const ctx = animCanvas.getContext('2d');
+
+    if (ctx && typeof animCanvas.captureStream === 'function' && typeof MediaRecorder !== 'undefined') {
+      const stream = animCanvas.captureStream(Math.min(30, Math.max(5, gifFrameRate)));
+      const mimeType = MediaRecorder.isTypeSupported('video/webm;codecs=vp9')
+        ? 'video/webm;codecs=vp9'
+        : 'video/webm';
+      const recorder = new MediaRecorder(stream, { mimeType });
+      const chunks: Blob[] = [];
+      recorder.ondataavailable = (e) => {
+        if (e.data.size > 0) chunks.push(e.data);
+      };
+
+      let frame = 0;
+      const drawTimer = window.setInterval(() => {
+        frame += 1;
+        const phase = gifLoopType === 'bounce' ? Math.sin(frame * 0.25) : ((frame % 24) / 24) * 2 - 1;
+        const scale = 1.04 + Math.abs(phase) * 0.08;
+        ctx.fillStyle = '#020617';
+        ctx.fillRect(0, 0, 640, 640);
+        ctx.save();
+        ctx.translate(320, 320);
+        ctx.scale(scale, scale);
+        ctx.rotate(Math.sin(frame * 0.2) * 0.025);
+        ctx.drawImage(srcCanvas, -320, -320, 640, 640);
+        ctx.restore();
+      }, Math.round(1000 / Math.max(5, gifFrameRate)));
+
+      recorder.onstop = () => {
+        window.clearInterval(drawTimer);
+        const blob = new Blob(chunks, { type: 'video/webm' });
+        const url = URL.createObjectURL(blob);
+        setGeneratedGifUrl(url);
+        setGeneratedGifIsVideo(true);
+        setIsGeneratingGif(false);
+        if (onNotify) {
+          onNotify('Animated Loop Rendered!', `Created ${gifFrameRate} FPS looping motion meme!`, 'success');
+        }
+      };
+
+      recorder.start();
+      setTimeout(() => {
+        if (recorder.state === 'recording') recorder.stop();
+      }, 2200);
+    } else {
+      setTimeout(() => {
+        setIsGeneratingGif(false);
+        setGeneratedGifIsVideo(false);
+        setGeneratedGifUrl(srcCanvas.toDataURL('image/png'));
+        if (onNotify) {
+          onNotify('GIF Preview Ready', `Rendered meme frame at ${gifFrameRate} FPS!`, 'success');
+        }
+      }, 900);
+    }
   };
 
   return (
@@ -792,17 +903,38 @@ export const MemeGifStudio: React.FC<MemeGifStudioProps> = ({ user, setActiveTab
               </div>
             </div>
 
-            {/* GIF Preview Window */}
+            {/* GIF / Motion Loop Preview Window */}
             {generatedGifUrl && (
               <div className="p-4 rounded-2xl bg-black border border-purple-500/50 flex flex-col items-center justify-center space-y-3">
-                <img src={generatedGifUrl} alt="Generated Animated GIF" className="max-h-[320px] rounded-xl object-contain shadow-2xl" />
-                <a
-                  href={generatedGifUrl}
-                  download={`icallog_animated_gif_${Date.now()}.gif`}
-                  className="px-5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-xs shadow-lg flex items-center gap-2"
+                {generatedGifIsVideo ? (
+                  <video
+                    src={generatedGifUrl}
+                    autoPlay
+                    loop
+                    muted
+                    playsInline
+                    controls
+                    className="max-h-[320px] rounded-xl object-contain shadow-2xl"
+                  />
+                ) : (
+                  <img src={generatedGifUrl} alt="Generated Animated GIF" className="max-h-[320px] rounded-xl object-contain shadow-2xl" />
+                )}
+                <button
+                  type="button"
+                  onClick={() =>
+                    safeDownloadMedia(
+                      generatedGifUrl,
+                      `icallog_animated_meme_${Date.now()}.${generatedGifIsVideo ? 'webm' : 'png'}`,
+                      {
+                        type: generatedGifIsVideo ? 'video' : 'image',
+                        onSuccess: () => onNotify && onNotify('Animated Meme Saved!', 'Downloaded motion meme loop!', 'success'),
+                      }
+                    )
+                  }
+                  className="px-5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-xs shadow-lg flex items-center gap-2 cursor-pointer"
                 >
-                  <Download className="w-4 h-4" /> Download Animated GIF
-                </a>
+                  <Download className="w-4 h-4" /> Download Animated Meme Loop
+                </button>
               </div>
             )}
           </div>
@@ -847,22 +979,48 @@ export const MemeGifStudio: React.FC<MemeGifStudioProps> = ({ user, setActiveTab
                   />
 
                   <button
-                    onClick={() => {
+                    onClick={async () => {
                       if (!aiScenarioPrompt.trim()) {
                         if (onNotify) onNotify('Input Needed', 'Type a meme situation or topic!', 'warning');
                         return;
                       }
                       setIsSynthesizingMeme(true);
-                      setTimeout(() => {
-                        setIsSynthesizingMeme(false);
-                        setSelectedImage('https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=1000&q=80');
-                        setTopText('JAB BILL PAY KARNE KA TIME AAYA');
-                        setBottomText('AND BRO SAID: MEIN DUA MEIN YAAD RAKHUNGA 💀');
+                      try {
+                        let nextTop = aiScenarioPrompt.slice(0, 34).toUpperCase();
+                        let nextBottom = 'ABSOLUTE CINEMA 💀🔥';
+                        let visualIdea = `Funny expressive reaction meme photo for: ${aiScenarioPrompt}`;
+                        try {
+                          const aiRes = await sendChatMessage(
+                            `Write a hilarious viral Hinglish/English meme for scenario: "${aiScenarioPrompt}". Return ONLY valid JSON with keys: "topText", "bottomText", "visualPrompt".`
+                          );
+                          const m = aiRes?.text?.match(/\{[\s\S]*\}/);
+                          if (m) {
+                            const parsed = JSON.parse(m[0]);
+                            if (parsed.topText) nextTop = String(parsed.topText);
+                            if (parsed.bottomText) nextBottom = String(parsed.bottomText);
+                            if (parsed.visualPrompt) visualIdea = String(parsed.visualPrompt);
+                          }
+                        } catch {}
+
+                        try {
+                          const imgRes = await triggerImageGen({
+                            prompt: visualIdea,
+                            style: 'Expressive Meme Photography',
+                            resolution: '1080p',
+                            aspectRatio: '1:1',
+                          });
+                          if (imgRes?.assetUrl) setSelectedImage(imgRes.assetUrl);
+                        } catch {}
+
+                        setTopText(nextTop);
+                        setBottomText(nextBottom);
                         setActiveTab('meme_maker');
                         if (onNotify) {
-                          onNotify('AI Meme Synthesized', 'Generated viral meme concept & loaded into Meme Canvas!', 'success');
+                          onNotify('AI Meme Synthesized!', 'Generated custom viral meme captions & image!', 'success');
                         }
-                      }, 1200);
+                      } finally {
+                        setIsSynthesizingMeme(false);
+                      }
                     }}
                     disabled={isSynthesizingMeme}
                     className="w-full py-2.5 rounded-xl bg-gradient-to-r from-amber-500 to-orange-600 hover:from-amber-400 hover:to-orange-500 text-slate-950 font-black text-xs shadow-lg shadow-amber-500/20 flex items-center justify-center gap-2 transition-all"
@@ -959,8 +1117,9 @@ export const MemeGifStudio: React.FC<MemeGifStudioProps> = ({ user, setActiveTab
                     key={snd.id}
                     onClick={() => {
                       setSelectedSoundEffect(snd.id);
+                      playMemeSoundEffect(snd.id);
                       if (onNotify) {
-                        onNotify('Sound Effect Selected', `Attached ${snd.label} to video meme!`, 'info');
+                        onNotify('Playing Meme SFX', `Triggered ${snd.label}!`, 'info');
                       }
                     }}
                     className={`p-2.5 rounded-xl text-xs font-bold border transition-all flex items-center justify-center gap-1.5 ${

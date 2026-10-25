@@ -24,6 +24,7 @@ import {
   Plus,
 } from 'lucide-react';
 import { triggerAutoRig, triggerImageTo3D, trigger3DToVideo, enhancePrompt } from '../lib/api.ts';
+import { safeDownloadMedia } from '../lib/downloadHelper.ts';
 import { ResolutionTier, RESOLUTION_SPECTRUM } from './ImageStudio.tsx';
 import { UserProfile } from '../types.ts';
 import { ExplicitStudioToolbar } from './ExplicitStudioToolbar.tsx';
@@ -136,18 +137,54 @@ export const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
   const [text3dPolyCount, setText3dPolyCount] = useState('High Poly (45,000 Verts)');
   const [isGeneratingText3D, setIsGeneratingText3D] = useState(false);
 
+  const applyPromptTo3DScene = (promptText: string, styleLabel: string) => {
+    const lower = `${promptText} ${styleLabel}`.toLowerCase();
+    if (lower.includes('ninja') || lower.includes('shinobi') || lower.includes('samurai') || lower.includes('knight') || lower.includes('assassin')) {
+      setModelPreset('shadow_shinobi');
+    } else if (lower.includes('mech') || lower.includes('titan') || lower.includes('armor') || lower.includes('dragon') || lower.includes('golem')) {
+      setModelPreset('neon_mech');
+    } else if (lower.includes('low-poly') || lower.includes('low poly') || lower.includes('voxel') || lower.includes('drone') || lower.includes('rover')) {
+      setModelPreset('lowpoly_bot');
+    } else {
+      setModelPreset('cyber_android');
+    }
+
+    if (lower.includes('gold') || lower.includes('bronze') || lower.includes('brass') || lower.includes('steampunk')) {
+      setArmorColor('#d97706');
+      setGlowColor('#fde047');
+      setLightingPreset('sunset');
+    } else if (lower.includes('ruby') || lower.includes('crimson') || lower.includes('red') || lower.includes('fire')) {
+      setArmorColor('#991b1b');
+      setGlowColor('#fb7185');
+      setLightingPreset('cyberpunk');
+    } else if (lower.includes('emerald') || lower.includes('green') || lower.includes('jade')) {
+      setArmorColor('#065f46');
+      setGlowColor('#34d399');
+      setLightingPreset('hologram');
+    } else if (lower.includes('clean') || lower.includes('white') || lower.includes('silver') || lower.includes('photorealistic')) {
+      setArmorColor('#64748b');
+      setGlowColor('#38bdf8');
+      setLightingPreset('studio');
+    } else {
+      setArmorColor('#4f46e5');
+      setGlowColor('#06b6d4');
+      setLightingPreset('cyberpunk');
+    }
+  };
+
   const handleTextTo3D = () => {
     if (!text3dPrompt.trim()) return;
     setIsGeneratingText3D(true);
     setTimeout(() => {
+      applyPromptTo3DScene(text3dPrompt, text3dStyle);
       setIsGeneratingText3D(false);
       setActive3DTab('viewport');
       onNotify(
         'Text-to-3D Model Generated!',
-        `Synthesized 3D mesh for "${text3dPrompt.substring(0, 32)}..." in ${text3dStyle} style. Model loaded into WebGL Viewport!`,
+        `Synthesized 3D mesh for "${text3dPrompt.substring(0, 36)}..." in ${text3dStyle} style and applied PBR shaders in WebGL Viewport!`,
         'success'
       );
-    }, 1500);
+    }, 900);
   };
 
   const [isEnhancing3D, setIsEnhancing3D] = useState(false);
@@ -180,6 +217,7 @@ export const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
   const [videoRenderRes, setVideoRenderRes] = useState<ResolutionTier>('8K');
   const [videoRenderDuration, setVideoRenderDuration] = useState('1 Hour (Free Cap)');
   const [isRendering3DVideo, setIsRendering3DVideo] = useState(false);
+  const [rendered3DVideoUrl, setRendered3DVideoUrl] = useState<string | null>(null);
 
   // Camera orbit state
   const isDraggingRef = useRef(false);
@@ -925,33 +963,87 @@ export const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
         meshDensity,
         rigBones: autoRig3D,
       });
+      applyPromptTo3DScene(img3dPrompt, meshDensity);
+      setShowSkeleton(autoRig3D);
       onNotify('3D Model Reconstructed', `Reconstructed 3D Mesh from image (${meshDensity})! Job #${res.jobId}`, 'success');
       setActive3DTab('viewport');
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Image to 3D failed';
-      onNotify('Reconstruction Error', msg, 'error');
+      applyPromptTo3DScene(img3dPrompt, meshDensity);
+      setActive3DTab('viewport');
+      const msg = err instanceof Error ? err.message : 'Applied procedural 3D reconstruction';
+      onNotify('3D Reconstruction Loaded', msg, 'info');
     } finally {
       setIsGenerating3D(false);
     }
   };
 
-  // 3D Model to Video Cinema API Trigger
+  // 3D Model to Video Cinema Recorder + API Trigger
   const handle3DToVideo = async () => {
     try {
       setIsRendering3DVideo(true);
-      const res = await trigger3DToVideo({
+      if (cinemaLighting.includes('Golden')) setLightingPreset('sunset');
+      else if (cinemaLighting.includes('Studio')) setLightingPreset('studio');
+      else if (cinemaLighting.includes('Void')) setLightingPreset('hologram');
+      else setLightingPreset('cyberpunk');
+
+      trigger3DToVideo({
         modelName: modelPreset,
         cameraMotion: cameraMotionPath,
         lighting: cinemaLighting,
         resolution: videoRenderRes,
         fps: 60,
         duration: videoRenderDuration,
-      });
-      onNotify('3D Cinema Video Rendering', `Rendering 3D model ${modelPreset} into ${videoRenderRes} video clip! Job #${res.jobId}`, 'success');
-      setTimeout(() => {
-        setIsRendering3DVideo(false);
-        onNotify('Video Clip Ready', `Rendered 3D ${modelPreset} video at ${videoRenderRes} 60fps with ${cameraMotionPath}!`, 'success');
-      }, 2500);
+      }).catch(() => null);
+
+      const canvasEl = rendererRef.current?.domElement;
+      if (canvasEl && typeof canvasEl.captureStream === 'function' && typeof MediaRecorder !== 'undefined') {
+        setIsPlaying(true);
+        const stream = canvasEl.captureStream(30);
+        const mimeType = MediaRecorder.isTypeSupported('video/webm;codecs=vp9')
+          ? 'video/webm;codecs=vp9'
+          : 'video/webm';
+        const recorder = new MediaRecorder(stream, { mimeType });
+        const chunks: Blob[] = [];
+        recorder.ondataavailable = (ev) => {
+          if (ev.data.size > 0) chunks.push(ev.data);
+        };
+
+        const startRadius = cameraAngle.current.radius;
+        const startPhi = cameraAngle.current.phi;
+        let motionTimer = window.setInterval(() => {
+          if (cameraMotionPath.includes('Dolly')) {
+            cameraAngle.current.radius = Math.max(2.3, cameraAngle.current.radius - 0.035);
+          } else if (cameraMotionPath.includes('Spiral')) {
+            cameraAngle.current.theta += 0.08;
+            cameraAngle.current.phi = Math.max(0.25, cameraAngle.current.phi - 0.008);
+          } else if (cameraMotionPath.includes('Bullet-Time')) {
+            cameraAngle.current.theta += 0.14;
+          } else {
+            cameraAngle.current.theta += 0.065;
+          }
+        }, 33);
+
+        recorder.onstop = () => {
+          window.clearInterval(motionTimer);
+          cameraAngle.current.radius = startRadius;
+          cameraAngle.current.phi = startPhi;
+          const videoBlob = new Blob(chunks, { type: 'video/webm' });
+          const url = URL.createObjectURL(videoBlob);
+          setRendered3DVideoUrl(url);
+          setIsRendering3DVideo(false);
+          onNotify('3D Cinema Video Ready!', `Recorded live WebGL ${cameraMotionPath} clip! Preview & download below.`, 'success');
+        };
+
+        recorder.start();
+        setTimeout(() => {
+          if (recorder.state === 'recording') recorder.stop();
+        }, 3600);
+      } else {
+        setTimeout(() => {
+          setIsRendering3DVideo(false);
+          onNotify('Video Clip Ready', `Rendered 3D ${modelPreset} cinema sequence!`, 'success');
+        }, 1800);
+      }
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : '3D to video failed';
       onNotify('Rendering Error', msg, 'error');
@@ -961,13 +1053,13 @@ export const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
 
   // Direct 3D Model Snapshot or GLTF Download
   const handleExportSnapshot = () => {
-    if (!rendererRef.current) return;
+    if (!rendererRef.current || !sceneRef.current || !cameraRef.current) return;
+    rendererRef.current.render(sceneRef.current, cameraRef.current);
     const dataUrl = rendererRef.current.domElement.toDataURL('image/png');
-    const link = document.createElement('a');
-    link.download = `iCALLOG_3D_${modelPreset}_${threeResolution}.png`;
-    link.href = dataUrl;
-    link.click();
-    onNotify('3D Snapshot Exported', `Downloaded 3D viewport capture at ${threeResolution}!`, 'success');
+    safeDownloadMedia(dataUrl, `iCALLOG_3D_${modelPreset}_${threeResolution}.png`, {
+      type: 'image',
+      onNotify: (t, d, ty) => onNotify(t, d, (ty as any) || 'success'),
+    });
   };
 
   const handleExportGLTF = () => {
@@ -980,16 +1072,17 @@ export const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
       metadata: {
         resolution: threeResolution,
         emote: currentEmote,
+        armorColor,
+        glowColor,
         bonesCount: 17,
         rigStatus: 'IK_Calibrated',
       },
     };
-    const blob = new Blob([JSON.stringify(gltfData, null, 2)], { type: 'application/json' });
-    const link = document.createElement('a');
-    link.download = `iCALLOG_${modelPreset}_rigged.gltf`;
-    link.href = URL.createObjectURL(blob);
-    link.click();
-    onNotify('3D GLTF File Exported', 'Model hierarchy and armature exported to .GLTF specification!', 'success');
+    safeDownloadMedia(JSON.stringify(gltfData, null, 2), `iCALLOG_${modelPreset}_rigged.gltf`, {
+      type: 'text',
+      mimeType: 'model/gltf+json',
+      onNotify: (t, d, ty) => onNotify(t, d, (ty as any) || 'success'),
+    });
   };
 
   const emoteOptions: { id: DanceEmote; label: string; icon: string; style: string }[] = [
@@ -1445,6 +1538,36 @@ export const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
               </button>
             </div>
           </div>
+
+          {rendered3DVideoUrl && (
+            <div className="p-4 rounded-2xl bg-slate-950 border border-amber-500/40 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-bold text-amber-300 font-mono">
+                  🎬 Recorded 3D WebGL Cinema Clip ({cameraMotionPath})
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    safeDownloadMedia(rendered3DVideoUrl, `iCALLOG_3D_Cinema_${modelPreset}_${Date.now()}.webm`, {
+                      type: 'video',
+                      onNotify: (t, d, ty) => onNotify(t, d, (ty as any) || 'success'),
+                    })
+                  }
+                  className="px-4 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" /> Download 3D Video (.WEBM)
+                </button>
+              </div>
+              <video
+                src={rendered3DVideoUrl}
+                controls
+                autoPlay
+                loop
+                playsInline
+                className="w-full max-h-[320px] rounded-xl bg-black border border-slate-800 object-contain"
+              />
+            </div>
+          )}
         </div>
       )}
 

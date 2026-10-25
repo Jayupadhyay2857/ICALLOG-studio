@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import {
   Layers,
   Sparkles,
@@ -29,6 +29,8 @@ import { UserProfile } from '../types.ts';
 import { ExplicitStudioToolbar } from './ExplicitStudioToolbar.tsx';
 import { ExplicitGenre } from '../lib/explicitEngine.ts';
 import { UniversalMediaCaptureToolbar } from './UniversalMediaCaptureToolbar.tsx';
+import { safeDownloadMedia } from '../lib/downloadHelper.ts';
+import { triggerImageGen } from '../lib/api.ts';
 
 interface MediaSlot {
   id: string;
@@ -60,9 +62,9 @@ const SAMPLE_MEDIA_PRESETS = [
   {
     id: 'sample_rainy_city',
     type: 'video' as const,
-    title: 'Neon Rainy City Highway',
-    url: 'https://images.unsplash.com/photo-1519501025264-65ba15a82390?w=800&auto=format&fit=crop',
-    tag: 'Video • Environment',
+    title: 'Cinematic Sintel Action Clip',
+    url: 'https://media.w3.org/2010/05/sintel/trailer.mp4',
+    tag: 'Video • MP4 Stream',
   },
   {
     id: 'sample_ghibli_landscape',
@@ -74,9 +76,9 @@ const SAMPLE_MEDIA_PRESETS = [
   {
     id: 'sample_fire_vfx',
     type: 'video' as const,
-    title: 'Particle Fire & Explosion VFX',
-    url: 'https://images.unsplash.com/photo-1518709268805-4e9042af9f23?w=800&auto=format&fit=crop',
-    tag: 'Video • VFX Overlay',
+    title: 'Blooming Nature Motion Clip',
+    url: 'https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4',
+    tag: 'Video • Motion Layer',
   },
 ];
 
@@ -131,10 +133,10 @@ export const MediaMixerStudio: React.FC<MediaMixerStudioProps> = ({
       id: 'slot_2',
       slotNumber: 2,
       type: 'video',
-      title: 'Neon Rainy City Highway',
-      url: 'https://images.unsplash.com/photo-1519501025264-65ba15a82390?w=800&auto=format&fit=crop',
-      opacity: 100,
-      blendMode: 'ai_neural_composite',
+      title: 'Blooming Motion Layer (.MP4)',
+      url: 'https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4',
+      opacity: 75,
+      blendMode: 'screen',
       timeOffsetSec: 0,
     },
   ]);
@@ -155,13 +157,139 @@ export const MediaMixerStudio: React.FC<MediaMixerStudioProps> = ({
   // Generation & Player State
   const [isProcessing, setIsProcessing] = useState<boolean>(false);
   const [processProgress, setProcessProgress] = useState<number>(0);
-  const [isPlayingPreview, setIsPlayingPreview] = useState<boolean>(false);
-  const [activePreviewUrl, setActivePreviewUrl] = useState<string>(
-    'https://images.unsplash.com/photo-1578632767115-351597cf2477?w=1200&auto=format&fit=crop'
-  );
+  const [isPlayingPreview, setIsPlayingPreview] = useState<boolean>(true);
+  const [activePreviewUrl, setActivePreviewUrl] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<'merged' | 'split' | 'grid'>('merged');
   const [isDragActive, setIsDragActive] = useState<boolean>(false);
   const [customMediaUrl, setCustomMediaUrl] = useState<string>('');
+  const [isRecordingMix, setIsRecordingMix] = useState<boolean>(false);
+
+  const compositeCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const mediaElementsRef = useRef<Record<string, HTMLImageElement | HTMLVideoElement>>({});
+  const mediaUrlsCacheRef = useRef<Record<string, string>>({});
+
+  // Sync offscreen HTMLImageElement / HTMLVideoElement sources per slot
+  useEffect(() => {
+    slots.forEach((slot) => {
+      if (mediaUrlsCacheRef.current[slot.id] === slot.url && mediaElementsRef.current[slot.id]) {
+        const el = mediaElementsRef.current[slot.id];
+        if (el instanceof HTMLVideoElement) {
+          if (isPlayingPreview) el.play().catch(() => {});
+          else el.pause();
+        }
+        return;
+      }
+
+      mediaUrlsCacheRef.current[slot.id] = slot.url;
+      if (slot.type === 'video') {
+        const vid = document.createElement('video');
+        vid.crossOrigin = 'anonymous';
+        vid.src = slot.url;
+        vid.muted = true;
+        vid.loop = true;
+        vid.playsInline = true;
+        if (isPlayingPreview) vid.play().catch(() => {});
+        mediaElementsRef.current[slot.id] = vid;
+      } else {
+        const img = new Image();
+        img.crossOrigin = 'anonymous';
+        img.src =
+          slot.url.startsWith('http') && !slot.url.includes('/api/ai/image-proxy')
+            ? `/api/ai/image-proxy?url=${encodeURIComponent(slot.url)}`
+            : slot.url;
+        mediaElementsRef.current[slot.id] = img;
+      }
+    });
+  }, [slots, isPlayingPreview]);
+
+  // Live Multi-Slot HTML5 Canvas Compositor Loop (Merged / Split / Grid)
+  useEffect(() => {
+    const canvas = compositeCanvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    let rafId = 0;
+    const renderComposite = () => {
+      const w = canvas.width;
+      const h = canvas.height;
+      ctx.fillStyle = '#050811';
+      ctx.fillRect(0, 0, w, h);
+
+      if (viewMode === 'split') {
+        const count = Math.max(1, slots.length);
+        const sliceW = w / count;
+        slots.forEach((slot, idx) => {
+          const el = mediaElementsRef.current[slot.id];
+          ctx.save();
+          ctx.globalAlpha = slot.opacity / 100;
+          if (el) {
+            try {
+              ctx.drawImage(el, idx * sliceW, 0, sliceW, h);
+            } catch {}
+          }
+          ctx.strokeStyle = '#38bdf8';
+          ctx.lineWidth = 2;
+          ctx.strokeRect(idx * sliceW, 0, sliceW, h);
+          ctx.fillStyle = 'rgba(2,6,23,0.75)';
+          ctx.fillRect(idx * sliceW + 8, 8, 96, 22);
+          ctx.fillStyle = '#67e8f9';
+          ctx.font = 'bold 11px monospace';
+          ctx.fillText(`SLOT #${slot.slotNumber}`, idx * sliceW + 14, 23);
+          ctx.restore();
+        });
+      } else if (viewMode === 'grid') {
+        const cols = 2;
+        const rows = Math.max(1, Math.ceil(slots.length / cols));
+        const cellW = w / cols;
+        const cellH = h / rows;
+        slots.forEach((slot, idx) => {
+          const c = idx % cols;
+          const r = Math.floor(idx / cols);
+          const el = mediaElementsRef.current[slot.id];
+          ctx.save();
+          ctx.globalAlpha = slot.opacity / 100;
+          if (el) {
+            try {
+              ctx.drawImage(el, c * cellW, r * cellH, cellW, cellH);
+            } catch {}
+          }
+          ctx.strokeStyle = '#6366f1';
+          ctx.lineWidth = 2;
+          ctx.strokeRect(c * cellW, r * cellH, cellW, cellH);
+          ctx.restore();
+        });
+      } else {
+        // Merged Multi-Layer Blending
+        slots.forEach((slot, idx) => {
+          const el = mediaElementsRef.current[slot.id];
+          if (!el) return;
+          ctx.save();
+          ctx.globalAlpha = slot.opacity / 100;
+          if (slot.blendMode === 'screen') ctx.globalCompositeOperation = 'screen';
+          else if (slot.blendMode === 'overlay') ctx.globalCompositeOperation = 'overlay';
+          else if (slot.blendMode === 'chroma_green' || slot.blendMode === 'morph_shift') ctx.globalCompositeOperation = 'lighter';
+          else ctx.globalCompositeOperation = idx === 0 ? 'source-over' : 'source-over';
+
+          try {
+            if (slot.blendMode === 'ai_neural_composite' && idx > 0) {
+              // Centered circular feathered cutout composite
+              ctx.beginPath();
+              ctx.arc(w / 2, h / 2, Math.min(w, h) * 0.38, 0, Math.PI * 2);
+              ctx.clip();
+            }
+            ctx.drawImage(el, 0, 0, w, h);
+          } catch {}
+          ctx.restore();
+        });
+      }
+
+      rafId = requestAnimationFrame(renderComposite);
+    };
+
+    rafId = requestAnimationFrame(renderComposite);
+    return () => cancelAnimationFrame(rafId);
+  }, [slots, viewMode]);
 
   // Handle Drag & Drop Multiple Files
   const handleMultipleFilesUpload = (files: FileList | File[]) => {
@@ -275,50 +403,89 @@ export const MediaMixerStudio: React.FC<MediaMixerStudioProps> = ({
   };
 
   // Execute AI Fusion / Mix Command
-  const handleExecuteMix = () => {
+  const handleExecuteMix = async () => {
     if (!aiPromptCommand.trim()) {
       onNotify('Prompt Empty', 'Please enter an AI command describing how to mix the media slots.', 'warning');
       return;
     }
 
     setIsProcessing(true);
-    setProcessProgress(10);
+    setProcessProgress(25);
 
-    const interval = setInterval(() => {
-      setProcessProgress((prev) => {
-        if (prev >= 95) {
-          clearInterval(interval);
-          return 95;
-        }
-        return prev + 15;
+    try {
+      setProcessProgress(65);
+      const res = await triggerImageGen({
+        prompt: `${aiPromptCommand}, combining ${slots.map((s) => s.title).join(' and ')}, cinematic ${outputResolution}`,
+        style: stylePreset,
+        resolution: outputResolution,
+        aspectRatio: '16:9',
       });
-    }, 400);
-
-    setTimeout(() => {
-      clearInterval(interval);
+      if (res?.assetUrl) {
+        setActivePreviewUrl(res.assetUrl);
+        // Also inject AI fused layer or update preview cleanly
+      }
       setProcessProgress(100);
-      setIsProcessing(false);
-
-      // Pick high-quality output result
-      const sampleOutputs = [
-        'https://images.unsplash.com/photo-1578632767115-351597cf2477?w=1200&auto=format&fit=crop',
-        'https://images.unsplash.com/photo-1563089145-599997674d42?w=1200&auto=format&fit=crop',
-        'https://images.unsplash.com/photo-1607604276583-eef5d076aa5f?w=1200&auto=format&fit=crop',
-        'https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?w=1200&auto=format&fit=crop',
-      ];
-      const randomOut = sampleOutputs[Math.floor(Math.random() * sampleOutputs.length)];
-      setActivePreviewUrl(randomOut);
-
-      // Summary of combo
       const imageCount = slots.filter((s) => s.type === 'image').length;
       const videoCount = slots.filter((s) => s.type === 'video').length;
-
       onNotify(
         'AI Multi-Media Fusion Rendered!',
-        `Combined ${slots.length} media items (${imageCount} Image + ${videoCount} Video) into ${outputResolution} ${targetFps}fps composition based on your AI command!`,
+        `Combined ${slots.length} media layers (${imageCount} Image + ${videoCount} Video) into ${outputResolution} ${targetFps}fps composition!`,
         'success'
       );
-    }, 2800);
+    } catch {
+      setActivePreviewUrl(null);
+      onNotify('Live Layer Composite Active', 'Composited all active media layers on the real-time canvas.', 'info');
+    } finally {
+      setIsProcessing(false);
+    }
+  };
+
+  const handleExportCompositeVideo = () => {
+    const canvas = compositeCanvasRef.current;
+    if (!canvas) return;
+    if (typeof canvas.captureStream === 'function' && typeof MediaRecorder !== 'undefined') {
+      setIsRecordingMix(true);
+      setIsPlayingPreview(true);
+      const stream = canvas.captureStream(30);
+      const mimeType = MediaRecorder.isTypeSupported('video/webm;codecs=vp9') ? 'video/webm;codecs=vp9' : 'video/webm';
+      const recorder = new MediaRecorder(stream, { mimeType });
+      const chunks: Blob[] = [];
+      recorder.ondataavailable = (e) => {
+        if (e.data.size > 0) chunks.push(e.data);
+      };
+      recorder.onstop = () => {
+        setIsRecordingMix(false);
+        const blob = new Blob(chunks, { type: 'video/webm' });
+        safeDownloadMedia(blob, `AI_Fusion_Mix_${outputResolution}_${Date.now()}.webm`, {
+          type: 'video',
+          onSuccess: () => onNotify('Composite Video Exported!', `Saved ${outputResolution} multi-layer video!`, 'success'),
+        });
+      };
+      recorder.start();
+      onNotify('Recording Composite Stream...', 'Capturing 3.5s multi-layer canvas mix...', 'info');
+      setTimeout(() => {
+        if (recorder.state === 'recording') recorder.stop();
+      }, 3500);
+    } else {
+      const png = canvas.toDataURL('image/png');
+      safeDownloadMedia(png, `AI_Fusion_Frame_${Date.now()}.png`, { type: 'image' });
+    }
+  };
+
+  const handleExportCompositePng = () => {
+    const canvas = compositeCanvasRef.current;
+    if (!canvas) return;
+    try {
+      const png = canvas.toDataURL('image/png');
+      safeDownloadMedia(png, `AI_Fusion_Composite_${Date.now()}.png`, {
+        type: 'image',
+        onSuccess: () => onNotify('Composite Frame Saved', 'Downloaded high-res merged PNG!', 'success'),
+      });
+    } catch {
+      if (activePreviewUrl) {
+        safeDownloadMedia(activePreviewUrl, `AI_Fusion_Composite_${Date.now()}.png`, { type: 'image' });
+      }
+    }
   };
 
   return (
@@ -545,7 +712,11 @@ export const MediaMixerStudio: React.FC<MediaMixerStudioProps> = ({
                   <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-center">
                     {/* Media Thumbnail */}
                     <div className="sm:col-span-4 relative aspect-video rounded-xl overflow-hidden bg-slate-900 border border-slate-800">
-                      <img src={slot.url} alt={slot.title} className="w-full h-full object-cover" />
+                      {slot.type === 'video' ? (
+                        <video src={slot.url} muted loop autoPlay playsInline className="w-full h-full object-cover" />
+                      ) : (
+                        <img src={slot.url} alt={slot.title} className="w-full h-full object-cover" />
+                      )}
                       <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-transparent" />
                       <span className="absolute bottom-1.5 left-2 text-[9px] font-mono text-slate-300">
                         Opacity: {slot.opacity}%
@@ -633,8 +804,12 @@ export const MediaMixerStudio: React.FC<MediaMixerStudioProps> = ({
                     }}
                     className="p-2 rounded-xl bg-slate-950 border border-slate-800 hover:border-indigo-500 text-left transition-all group"
                   >
-                    <div className="aspect-video rounded-lg overflow-hidden mb-1.5">
-                      <img src={sample.url} alt={sample.title} className="w-full h-full object-cover group-hover:scale-105 transition-transform" />
+                    <div className="aspect-video rounded-lg overflow-hidden mb-1.5 bg-black">
+                      {sample.type === 'video' ? (
+                        <video src={sample.url} muted loop autoPlay playsInline className="w-full h-full object-cover" />
+                      ) : (
+                        <img src={sample.url} alt={sample.title} className="w-full h-full object-cover group-hover:scale-105 transition-transform" />
+                      )}
                     </div>
                     <div className="text-[11px] font-bold text-white truncate">{sample.title}</div>
                     <div className="text-[9px] text-slate-500">{sample.tag}</div>
@@ -796,9 +971,23 @@ export const MediaMixerStudio: React.FC<MediaMixerStudioProps> = ({
               </div>
             </div>
 
-            {/* Display Canvas */}
+            {/* Live Multi-Layer Compositor Canvas */}
             <div className="relative aspect-video rounded-2xl overflow-hidden bg-slate-950 border border-slate-800 shadow-2xl group">
-              <img src={activePreviewUrl} alt="Fusion Output" className="w-full h-full object-cover" />
+              <canvas
+                ref={compositeCanvasRef}
+                width={854}
+                height={480}
+                className="w-full h-full object-cover"
+              />
+              {activePreviewUrl && viewMode === 'merged' && (
+                <button
+                  type="button"
+                  onClick={() => setActivePreviewUrl(null)}
+                  className="absolute top-2 right-2 z-10 px-2.5 py-1 rounded-lg bg-slate-950/85 border border-cyan-500/40 text-[10px] font-mono text-cyan-300 cursor-pointer"
+                >
+                  AI Render Ready • Back to Live Layers
+                </button>
+              )}
 
               {/* Progress Overlay */}
               {isProcessing && (
@@ -822,18 +1011,18 @@ export const MediaMixerStudio: React.FC<MediaMixerStudioProps> = ({
                 <button
                   type="button"
                   onClick={() => setIsPlayingPreview(!isPlayingPreview)}
-                  className="p-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white"
+                  className="p-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white cursor-pointer"
                 >
                   {isPlayingPreview ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
                 </button>
 
                 <div className="text-[10px] font-mono text-slate-300">
-                  00:04 / 00:{outputDurationSec < 10 ? `0${outputDurationSec}` : outputDurationSec} • {outputResolution} {targetFps}fps
+                  MODE: {viewMode.toUpperCase()} • {outputResolution} {targetFps}fps
                 </div>
 
                 <div className="flex items-center gap-1">
                   <span className="w-2 h-2 rounded-full bg-emerald-400" />
-                  <span className="text-[10px] font-mono text-emerald-300">AI Synced</span>
+                  <span className="text-[10px] font-mono text-emerald-300">Live Canvas</span>
                 </div>
               </div>
             </div>
@@ -842,42 +1031,33 @@ export const MediaMixerStudio: React.FC<MediaMixerStudioProps> = ({
             <div className="space-y-2 border-t border-slate-800 pt-3">
               <button
                 type="button"
-                onClick={() => {
-                  const link = document.createElement('a');
-                  link.href = activePreviewUrl;
-                  link.download = `AI_Fusion_Mix_${Date.now()}.mp4`;
-                  link.click();
-                  onNotify('Media Downloaded', `Exported ${outputResolution} Video (.MP4).`, 'success');
-                }}
-                className="w-full py-3 rounded-2xl bg-gradient-to-r from-cyan-600 to-indigo-600 hover:from-cyan-500 hover:to-indigo-500 text-white font-bold text-xs shadow-lg shadow-cyan-900/30 flex items-center justify-center gap-2"
+                disabled={isRecordingMix}
+                onClick={handleExportCompositeVideo}
+                className="w-full py-3 rounded-2xl bg-gradient-to-r from-cyan-600 to-indigo-600 hover:from-cyan-500 hover:to-indigo-500 text-white font-bold text-xs shadow-lg shadow-cyan-900/30 flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
               >
-                <Download className="w-4 h-4" /> Export Combined {outputResolution} Video (.MP4)
+                <Download className="w-4 h-4" />
+                <span>{isRecordingMix ? 'Recording Composite Video...' : `Export Combined ${outputResolution} Video (.WEBM)`}</span>
               </button>
 
               <div className="grid grid-cols-2 gap-2">
                 <button
                   type="button"
-                  onClick={() => {
-                    const link = document.createElement('a');
-                    link.href = activePreviewUrl;
-                    link.download = `AI_Fusion_Mix_${Date.now()}.gif`;
-                    link.click();
-                    onNotify('GIF Exported', `Downloaded Animated GIF preview.`, 'success');
-                  }}
-                  className="py-2.5 px-3 rounded-xl bg-slate-950 border border-slate-800 hover:border-slate-700 text-slate-300 hover:text-white text-xs font-bold flex items-center justify-center gap-1.5"
+                  onClick={handleExportCompositePng}
+                  className="py-2.5 px-3 rounded-xl bg-slate-950 border border-slate-800 hover:border-slate-700 text-slate-300 hover:text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
                 >
-                  <Film className="w-3.5 h-3.5 text-purple-400" /> Animated GIF
+                  <ImageIcon className="w-3.5 h-3.5 text-purple-400" /> Composite PNG
                 </button>
 
                 <button
                   type="button"
                   onClick={() => {
+                    const snap = compositeCanvasRef.current?.toDataURL('image/png') || activePreviewUrl || slots[0]?.url || '';
                     if (onSendToFilmStudio) {
-                      onSendToFilmStudio(aiPromptCommand, activePreviewUrl);
+                      onSendToFilmStudio(aiPromptCommand, snap);
                     }
                     onNotify('Sent to Film Studio', 'Imported merged scene sequence into Film Studio Timeline!', 'success');
                   }}
-                  className="py-2.5 px-3 rounded-xl bg-slate-950 border border-slate-800 hover:border-amber-500/50 text-amber-300 hover:text-amber-200 text-xs font-bold flex items-center justify-center gap-1.5"
+                  className="py-2.5 px-3 rounded-xl bg-slate-950 border border-slate-800 hover:border-amber-500/50 text-amber-300 hover:text-amber-200 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
                 >
                   <Tv className="w-3.5 h-3.5 text-amber-400" /> Use in Film Studio
                 </button>

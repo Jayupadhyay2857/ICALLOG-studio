@@ -1,27 +1,20 @@
-import React, { useState, useRef } from 'react';
+import React, { useState } from 'react';
 import {
   Smile,
   Sparkles,
   Download,
   Upload,
-  Layers,
-  Palette,
   Zap,
   Image as ImageIcon,
   CheckCircle2,
-  Copy,
-  RefreshCw,
-  Sliders,
-  Type,
   Flame,
   Heart,
   Meh,
-  Frown,
   Laugh,
-  X,
-  Share2,
   Grid,
 } from 'lucide-react';
+import { triggerImageGen } from '../lib/api.ts';
+import { safeDownloadMedia } from '../lib/downloadHelper.ts';
 
 interface EmoteStudioProps {
   onNotify: (title: string, desc: string, type: 'info' | 'success' | 'warning' | 'error') => void;
@@ -101,11 +94,22 @@ const PRESET_EMOTES: PresetEmote[] = [
   },
 ];
 
-export const EmoteStudio: React.FC<EmoteStudioProps> = ({ onNotify }) => {
-  // Mode: AI Prompt Emote vs Photo to Emote
-  const [generationMode, setGenerationMode] = useState<'prompt' | 'photo' | 'presets'>('prompt');
+function loadCorsCleanImage(url: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    const src =
+      url.startsWith('http') && !url.includes('/api/ai/image-proxy')
+        ? `/api/ai/image-proxy?url=${encodeURIComponent(url)}`
+        : url;
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error('Failed to load emote image'));
+    img.src = src;
+  });
+}
 
-  // AI Prompt State
+export const EmoteStudio: React.FC<EmoteStudioProps> = ({ onNotify }) => {
+  const [generationMode, setGenerationMode] = useState<'prompt' | 'photo' | 'presets'>('prompt');
   const [emotePrompt, setEmotePrompt] = useState('Chibi Cat Operator wearing RGB Gaming Headset with Fire Eyes');
   const [selectedExpression, setSelectedExpression] = useState('Hype / POG');
   const [emoteStyle, setEmoteStyle] = useState('Chibi Anime Vector');
@@ -115,15 +119,12 @@ export const EmoteStudio: React.FC<EmoteStudioProps> = ({ onNotify }) => {
   const [stickerBorder, setStickerBorder] = useState(true);
   const [glowEffect, setGlowEffect] = useState(true);
   const [isGenerating, setIsGenerating] = useState(false);
+  const [isExporting, setIsExporting] = useState(false);
 
-  // Active Emote Preview State
   const [currentEmoteImage, setCurrentEmoteImage] = useState<string>(PRESET_EMOTES[0].imageUrl);
   const [activeBadgeText, setActiveBadgeText] = useState<string>('POG');
-
-  // Photo to Emote State
   const [uploadedPhoto, setUploadedPhoto] = useState<string | null>(null);
 
-  // Reaction Expressions list
   const EXPRESSIONS = [
     { label: 'Hype / POG', icon: <Zap className="w-3.5 h-3.5 text-amber-400" />, defaultText: 'POG' },
     { label: 'Rage / Flame', icon: <Flame className="w-3.5 h-3.5 text-red-400" />, defaultText: 'RAGE' },
@@ -133,62 +134,165 @@ export const EmoteStudio: React.FC<EmoteStudioProps> = ({ onNotify }) => {
     { label: 'SUS / Imposter', icon: <Meh className="w-3.5 h-3.5 text-purple-400" />, defaultText: 'SUS' },
   ];
 
-  const handleGenerateEmote = () => {
-    if (!emotePrompt.trim()) return;
+  const handleGenerateEmote = async () => {
+    if (generationMode === 'prompt' && !emotePrompt.trim()) return;
     setIsGenerating(true);
-    setTimeout(() => {
-      setIsGenerating(false);
-      // Select random vibrant image matching prompt
-      const sampleImages = [
-        'https://images.unsplash.com/photo-1563089145-599997674d42?w=500&auto=format&fit=crop',
-        'https://images.unsplash.com/photo-1607604276583-eef5d076aa5f?w=500&auto=format&fit=crop',
-        'https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?w=500&auto=format&fit=crop',
-        'https://images.unsplash.com/photo-1534447677768-be436bb09401?w=500&auto=format&fit=crop',
-        'https://images.unsplash.com/photo-1550745165-9bc0b252726f?w=500&auto=format&fit=crop',
-      ];
-      const randomImg = sampleImages[Math.floor(Math.random() * sampleImages.length)];
-      setCurrentEmoteImage(randomImg);
-      setActiveBadgeText(overlayText.toUpperCase());
+    try {
+      const promptDesc =
+        generationMode === 'photo' && uploadedPhoto
+          ? `Cute expressive chibi gaming emote sticker avatar, ${selectedExpression} expression, ${emoteStyle}, die-cut vector sticker`
+          : `${emotePrompt}, ${selectedExpression} expression, ${emoteStyle} gaming emote sticker, centered mascot icon, bold outlines`;
 
+      const res = await triggerImageGen({
+        prompt: promptDesc,
+        style: emoteStyle,
+        resolution: '1080p',
+        aspectRatio: '1:1',
+      });
+      if (res?.assetUrl) {
+        setCurrentEmoteImage(res.assetUrl);
+      } else if (uploadedPhoto && generationMode === 'photo') {
+        setCurrentEmoteImage(uploadedPhoto);
+      }
+      setActiveBadgeText(overlayText.toUpperCase());
       onNotify(
         'Custom AI Emote Generated!',
-        `Synthesized transparent sticker emote "${overlayText}" in ${emoteStyle} style. Ready for Twitch & Discord!`,
+        `Synthesized "${overlayText || selectedExpression}" emote in ${emoteStyle} style!`,
         'success'
       );
-    }, 1400);
+    } catch {
+      if (uploadedPhoto && generationMode === 'photo') {
+        setCurrentEmoteImage(uploadedPhoto);
+      }
+      setActiveBadgeText(overlayText.toUpperCase());
+      onNotify('Emote Sticker Ready', 'Applied sticker outline and badge styling.', 'info');
+    } finally {
+      setIsGenerating(false);
+    }
   };
 
-  const handleExportEmote = (platform: 'twitch' | 'discord' | 'youtube' | 'hd_png') => {
-    let sizeMsg = '';
-    if (platform === 'twitch') sizeMsg = 'Twitch Emote Suite (28x28, 56x56, 112x112 transparent PNGs)';
-    if (platform === 'discord') sizeMsg = 'Discord Sticker & Animated Emote (320x320 PNG/APNG)';
-    if (platform === 'youtube') sizeMsg = 'YouTube Membership Badges (18x18, 36x36, 72x72 PNGs)';
-    if (platform === 'hd_png') sizeMsg = '4K Vector Transparent Sticker (.PNG & .WEBP)';
+  // Real Offscreen HTML5 Canvas Sticker Compositor & Exact Pixel Resizer
+  const renderStickerCanvasBlobUrl = async (targetPx: number): Promise<string> => {
+    const canvas = document.createElement('canvas');
+    canvas.width = targetPx;
+    canvas.height = targetPx;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return currentEmoteImage;
 
-    // Trigger virtual file download
-    const link = document.createElement('a');
-    link.href = currentEmoteImage;
-    link.download = `Emote_${overlayText}_${platform}.png`;
-    link.click();
+    ctx.clearRect(0, 0, targetPx, targetPx);
 
-    onNotify('Emote Export Complete!', `Downloaded ${sizeMsg} with transparent background!`, 'success');
+    const pad = Math.round(targetPx * 0.08);
+    const radius = Math.round(targetPx * 0.22);
+    const boxSize = targetPx - pad * 2;
+
+    if (glowEffect) {
+      ctx.save();
+      ctx.shadowColor = '#a855f7';
+      ctx.shadowBlur = Math.max(4, Math.round(targetPx * 0.06));
+      ctx.fillStyle = 'rgba(168,85,247,0.22)';
+      ctx.beginPath();
+      ctx.roundRect(pad, pad, boxSize, boxSize, radius);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    if (stickerBorder) {
+      ctx.save();
+      ctx.fillStyle = '#ffffff';
+      const borderW = Math.max(2, Math.round(targetPx * 0.035));
+      ctx.beginPath();
+      ctx.roundRect(pad - borderW, pad - borderW, boxSize + borderW * 2, boxSize + borderW * 2, radius + borderW);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.roundRect(pad, pad, boxSize, boxSize, radius);
+    ctx.clip();
+
+    try {
+      const img = await loadCorsCleanImage(currentEmoteImage);
+      ctx.drawImage(img, pad, pad, boxSize, boxSize);
+    } catch {
+      const g = ctx.createLinearGradient(0, 0, targetPx, targetPx);
+      g.addColorStop(0, '#7c3aed');
+      g.addColorStop(1, '#06b6d4');
+      ctx.fillStyle = g;
+      ctx.fillRect(pad, pad, boxSize, boxSize);
+    }
+    ctx.restore();
+
+    if (overlayText.trim()) {
+      const fontPx = Math.max(10, Math.round(targetPx * 0.16));
+      ctx.font = `900 ${fontPx}px monospace`;
+      const label = overlayText.trim().slice(0, 8);
+      const metrics = ctx.measureText(label);
+      const pillW = Math.min(targetPx - 8, metrics.width + fontPx * 0.9);
+      const pillH = Math.round(fontPx * 1.35);
+      const pillX = targetPx - pillW - Math.max(3, Math.round(targetPx * 0.05));
+      const pillY = targetPx - pillH - Math.max(3, Math.round(targetPx * 0.05));
+
+      ctx.fillStyle = textColor;
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = Math.max(1.5, targetPx * 0.015);
+      ctx.beginPath();
+      ctx.roundRect(pillX, pillY, pillW, pillH, Math.round(pillH * 0.35));
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = outlineColor;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(label, pillX + pillW / 2, pillY + pillH / 2 + 1);
+    }
+
+    return canvas.toDataURL('image/png');
+  };
+
+  const handleExportEmote = async (platform: 'twitch' | 'discord' | 'youtube' | 'hd_png') => {
+    setIsExporting(true);
+    try {
+      const pxMap = {
+        twitch: 112,
+        discord: 320,
+        youtube: 72,
+        hd_png: 512,
+      };
+      const px = pxMap[platform];
+      const pngDataUrl = await renderStickerCanvasBlobUrl(px);
+      await safeDownloadMedia(
+        pngDataUrl,
+        `Emote_${(overlayText || 'STICKER').replace(/[^a-zA-Z0-9]/g, '')}_${platform}_${px}x${px}.png`,
+        {
+          type: 'image',
+          onSuccess: () =>
+            onNotify(
+              'Transparent PNG Emote Exported!',
+              `Saved true ${px}x${px}px transparent die-cut sticker PNG for ${platform.toUpperCase()}!`,
+              'success'
+            ),
+        }
+      );
+    } finally {
+      setIsExporting(false);
+    }
   };
 
   return (
     <div className="space-y-6">
       {/* Studio Header Banner */}
       <div className="relative p-6 sm:p-8 rounded-3xl bg-gradient-to-br from-purple-950/80 via-slate-900 to-slate-950 border border-purple-500/30 shadow-2xl overflow-hidden">
-        <div className="absolute -right-10 -bottom-10 w-72 h-72 bg-purple-500/10 rounded-full blur-3xl pointer-events-none" />
         <div className="relative z-10 flex flex-col md:flex-row items-start md:items-center justify-between gap-6">
           <div className="space-y-2">
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-purple-500/10 border border-purple-500/30 text-purple-300 text-xs font-mono font-bold">
+            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-xl bg-purple-500/10 border border-purple-500/30 text-purple-300 text-xs font-mono font-bold">
               <Smile className="w-3.5 h-3.5 text-purple-400" /> Custom Twitch, Discord & YouTube Emote Generator
             </div>
             <h2 className="text-xl sm:text-2xl font-black text-white font-['Syne'] tracking-tight">
               AI Custom Emote, Sticker & Badge Creator Studio
             </h2>
             <p className="text-xs sm:text-sm text-slate-300 max-w-2xl leading-relaxed">
-              Generate custom gaming emotes, reaction stickers, and sub badges. Auto-resized for <span className="text-purple-300 font-mono font-bold">Twitch (112px/56px/28px)</span>, <span className="text-cyan-300 font-mono font-bold">Discord (320px)</span>, and <span className="text-red-400 font-mono font-bold">YouTube (72px)</span> with 100% transparent backgrounds.
+              Generate custom gaming emotes, die-cut reaction stickers, and sub badges. Real canvas auto-resizer exports exact <span className="text-purple-300 font-mono font-bold">Twitch (112px)</span>, <span className="text-cyan-300 font-mono font-bold">Discord (320px)</span>, <span className="text-red-400 font-mono font-bold">YouTube (72px)</span>, and <span className="text-emerald-300 font-mono font-bold">HD (512px)</span> transparent PNGs.
             </p>
           </div>
 
@@ -196,7 +300,7 @@ export const EmoteStudio: React.FC<EmoteStudioProps> = ({ onNotify }) => {
             <button
               type="button"
               onClick={() => setGenerationMode('prompt')}
-              className={`px-4 py-2.5 rounded-xl font-bold text-xs transition-all flex items-center gap-2 ${
+              className={`px-4 py-2.5 rounded-xl font-bold text-xs transition-all flex items-center gap-2 cursor-pointer ${
                 generationMode === 'prompt'
                   ? 'bg-purple-600 text-white shadow-lg shadow-purple-600/30'
                   : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
@@ -207,7 +311,7 @@ export const EmoteStudio: React.FC<EmoteStudioProps> = ({ onNotify }) => {
             <button
               type="button"
               onClick={() => setGenerationMode('photo')}
-              className={`px-4 py-2.5 rounded-xl font-bold text-xs transition-all flex items-center gap-2 ${
+              className={`px-4 py-2.5 rounded-xl font-bold text-xs transition-all flex items-center gap-2 cursor-pointer ${
                 generationMode === 'photo'
                   ? 'bg-cyan-600 text-white shadow-lg shadow-cyan-600/30'
                   : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
@@ -218,7 +322,7 @@ export const EmoteStudio: React.FC<EmoteStudioProps> = ({ onNotify }) => {
             <button
               type="button"
               onClick={() => setGenerationMode('presets')}
-              className={`px-4 py-2.5 rounded-xl font-bold text-xs transition-all flex items-center gap-2 ${
+              className={`px-4 py-2.5 rounded-xl font-bold text-xs transition-all flex items-center gap-2 cursor-pointer ${
                 generationMode === 'presets'
                   ? 'bg-amber-600 text-white shadow-lg shadow-amber-600/30'
                   : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
@@ -232,7 +336,6 @@ export const EmoteStudio: React.FC<EmoteStudioProps> = ({ onNotify }) => {
 
       {/* Main Workspace Layout */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        {/* Left Column: Creator Controls */}
         <div className="lg:col-span-5 p-5 rounded-3xl bg-slate-900/90 border border-slate-800 space-y-5">
           {generationMode === 'prompt' && (
             <div className="space-y-4">
@@ -241,11 +344,10 @@ export const EmoteStudio: React.FC<EmoteStudioProps> = ({ onNotify }) => {
                   <Sparkles className="w-4 h-4 text-purple-400" /> AI Concept & Expression Generator
                 </h3>
                 <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-purple-950 text-purple-300 border border-purple-800">
-                  Transparency Engine
+                  Die-Cut Sticker Engine
                 </span>
               </div>
 
-              {/* Expression Selector Grid */}
               <div>
                 <label className="text-xs font-bold text-slate-300 block mb-2">Select Emote Emotion / Expression</label>
                 <div className="grid grid-cols-3 gap-2">
@@ -259,7 +361,7 @@ export const EmoteStudio: React.FC<EmoteStudioProps> = ({ onNotify }) => {
                           setSelectedExpression(expr.label);
                           setOverlayText(expr.defaultText);
                         }}
-                        className={`p-2.5 rounded-2xl border text-left flex items-center gap-2 transition-all ${
+                        className={`p-2.5 rounded-2xl border text-left flex items-center gap-2 transition-all cursor-pointer ${
                           isSelected
                             ? 'bg-purple-950 border-purple-500 text-white shadow-md'
                             : 'bg-slate-950 border-slate-800 text-slate-400 hover:border-slate-700'
@@ -273,7 +375,6 @@ export const EmoteStudio: React.FC<EmoteStudioProps> = ({ onNotify }) => {
                 </div>
               </div>
 
-              {/* Text Prompt */}
               <div>
                 <label className="text-xs font-bold text-slate-300 block mb-1">Emote Subject & Description</label>
                 <textarea
@@ -285,7 +386,6 @@ export const EmoteStudio: React.FC<EmoteStudioProps> = ({ onNotify }) => {
                 />
               </div>
 
-              {/* Style & Text Overlay Controls */}
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="text-xs font-bold text-slate-300 block mb-1">Art Style</label>
@@ -315,7 +415,27 @@ export const EmoteStudio: React.FC<EmoteStudioProps> = ({ onNotify }) => {
                 </div>
               </div>
 
-              {/* Toggles */}
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="text-[11px] font-bold text-slate-400 block mb-1">Badge Fill Color</label>
+                  <input
+                    type="color"
+                    value={textColor}
+                    onChange={(e) => setTextColor(e.target.value)}
+                    className="w-full h-8 rounded-lg bg-slate-950 border border-slate-800 cursor-pointer"
+                  />
+                </div>
+                <div>
+                  <label className="text-[11px] font-bold text-slate-400 block mb-1">Badge Text Color</label>
+                  <input
+                    type="color"
+                    value={outlineColor}
+                    onChange={(e) => setOutlineColor(e.target.value)}
+                    className="w-full h-8 rounded-lg bg-slate-950 border border-slate-800 cursor-pointer"
+                  />
+                </div>
+              </div>
+
               <div className="grid grid-cols-2 gap-2 pt-1">
                 <label className="flex items-center justify-between p-2.5 rounded-xl bg-slate-950 border border-slate-800 cursor-pointer">
                   <span className="text-[11px] font-bold text-slate-300">White Sticker Outline</span>
@@ -342,19 +462,10 @@ export const EmoteStudio: React.FC<EmoteStudioProps> = ({ onNotify }) => {
                 type="button"
                 disabled={isGenerating}
                 onClick={handleGenerateEmote}
-                className="w-full py-3 rounded-2xl bg-gradient-to-r from-purple-600 via-indigo-600 to-purple-700 hover:from-purple-500 hover:to-indigo-500 text-white font-bold font-['Syne'] text-xs shadow-lg shadow-purple-900/40 flex items-center justify-center gap-2 transition-all disabled:opacity-50"
+                className="w-full py-3 rounded-2xl bg-gradient-to-r from-purple-600 via-indigo-600 to-purple-700 hover:from-purple-500 hover:to-indigo-500 text-white font-bold font-['Syne'] text-xs shadow-lg shadow-purple-900/40 flex items-center justify-center gap-2 transition-all disabled:opacity-50 cursor-pointer"
               >
-                {isGenerating ? (
-                  <>
-                    <Sparkles className="w-4 h-4 animate-spin text-purple-300" />
-                    <span>Synthesizing Transparent Emote Sticker...</span>
-                  </>
-                ) : (
-                  <>
-                    <Sparkles className="w-4 h-4 text-purple-300" />
-                    <span>Generate Custom Emote ({overlayText})</span>
-                  </>
-                )}
+                <Sparkles className={`w-4 h-4 text-purple-300 ${isGenerating ? 'animate-spin' : ''}`} />
+                <span>{isGenerating ? 'Synthesizing AI Emote Art...' : `Generate Custom Emote (${overlayText || 'AI'})`}</span>
               </button>
             </div>
           )}
@@ -384,8 +495,9 @@ export const EmoteStudio: React.FC<EmoteStudioProps> = ({ onNotify }) => {
                   accept="image/*"
                   onChange={(e) => {
                     if (e.target.files && e.target.files[0]) {
-                      setUploadedPhoto(URL.createObjectURL(e.target.files[0]));
-                      setCurrentEmoteImage(URL.createObjectURL(e.target.files[0]));
+                      const blobUrl = URL.createObjectURL(e.target.files[0]);
+                      setUploadedPhoto(blobUrl);
+                      setCurrentEmoteImage(blobUrl);
                     }
                   }}
                   className="absolute inset-0 opacity-0 cursor-pointer"
@@ -394,10 +506,12 @@ export const EmoteStudio: React.FC<EmoteStudioProps> = ({ onNotify }) => {
 
               <button
                 type="button"
+                disabled={isGenerating}
                 onClick={handleGenerateEmote}
-                className="w-full py-3 rounded-2xl bg-cyan-600 hover:bg-cyan-500 text-white font-bold font-['Syne'] text-xs shadow-lg shadow-cyan-900/30 flex items-center justify-center gap-2"
+                className="w-full py-3 rounded-2xl bg-cyan-600 hover:bg-cyan-500 text-white font-bold font-['Syne'] text-xs shadow-lg shadow-cyan-900/30 flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
               >
-                <Sparkles className="w-4 h-4" /> Convert Photo to Chibi Gaming Emote
+                <Sparkles className={`w-4 h-4 ${isGenerating ? 'animate-spin' : ''}`} />
+                <span>{isGenerating ? 'Stylizing Chibi Emote...' : 'Convert Photo to Chibi Gaming Emote'}</span>
               </button>
             </div>
           )}
@@ -415,7 +529,7 @@ export const EmoteStudio: React.FC<EmoteStudioProps> = ({ onNotify }) => {
                       setActiveBadgeText(preset.badgeText);
                       setOverlayText(preset.badgeText);
                     }}
-                    className="p-2.5 rounded-2xl bg-slate-950 border border-slate-800 hover:border-purple-500 text-left transition-all group"
+                    className="p-2.5 rounded-2xl bg-slate-950 border border-slate-800 hover:border-purple-500 text-left transition-all group cursor-pointer"
                   >
                     <div className="relative aspect-square rounded-xl overflow-hidden mb-2">
                       <img src={preset.imageUrl} alt={preset.name} className="w-full h-full object-cover group-hover:scale-105 transition-transform" />
@@ -434,41 +548,36 @@ export const EmoteStudio: React.FC<EmoteStudioProps> = ({ onNotify }) => {
 
         {/* Right Column: Live Emote Canvas & Multi-Platform Size Exporter */}
         <div className="lg:col-span-7 space-y-5">
-          {/* Main Emote Display Card */}
           <div className="p-6 rounded-3xl bg-slate-900/90 border border-slate-800 space-y-4">
             <div className="flex items-center justify-between border-b border-slate-800 pb-3">
               <div className="flex items-center gap-2">
-                <span className="w-3 h-3 rounded-full bg-emerald-400 animate-pulse" />
+                <span className="w-3 h-3 rounded-full bg-emerald-400" />
                 <span className="text-xs font-bold text-white font-['Syne']">
-                  Live Transparent Emote Preview ({activeBadgeText})
+                  Live Transparent Sticker Preview ({activeBadgeText})
                 </span>
               </div>
               <span className="text-[10px] font-mono text-purple-300 bg-purple-950 px-2.5 py-1 rounded-lg border border-purple-800">
-                PNG Transparency Active
+                Canvas Die-Cut PNG
               </span>
             </div>
 
-            {/* Checkerboard Transparent Background Canvas */}
-            <div className="relative aspect-square max-w-[280px] mx-auto rounded-3xl border border-slate-800 p-4 flex items-center justify-center overflow-hidden bg-[radial-gradient(#334155_1px,transparent_1px)] [background-size:16px_16px] bg-slate-950 shadow-2xl">
-              {/* Outer Glow */}
+            <div className="relative aspect-square max-w-[280px] mx-auto rounded-3xl border border-slate-800 p-5 flex items-center justify-center overflow-hidden bg-[radial-gradient(#334155_1px,transparent_1px)] [background-size:16px_16px] bg-slate-950 shadow-2xl">
               {glowEffect && (
-                <div className="absolute inset-4 rounded-2xl bg-purple-500/20 blur-xl pointer-events-none" />
+                <div className="absolute inset-4 rounded-2xl bg-purple-500/25 blur-xl pointer-events-none" />
               )}
 
-              {/* Emote Image with optional Sticker Outline */}
               <div className="relative w-full h-full flex items-center justify-center group">
                 <img
                   src={currentEmoteImage}
                   alt="Custom Emote"
-                  className={`w-full h-full object-contain transition-all duration-300 ${
-                    stickerBorder ? 'drop-shadow-[0_0_8px_rgba(255,255,255,0.9)]' : ''
+                  className={`w-full h-full object-cover rounded-[26px] transition-all duration-300 ${
+                    stickerBorder ? 'ring-4 ring-white shadow-[0_0_20px_rgba(255,255,255,0.5)]' : ''
                   }`}
                 />
 
-                {/* Overlay Badge */}
                 {overlayText && (
                   <div
-                    className="absolute bottom-2 right-2 px-3 py-1 rounded-xl text-xs font-extrabold font-mono tracking-wider shadow-lg border border-white/20 transform group-hover:scale-110 transition-transform"
+                    className="absolute bottom-2 right-2 px-3 py-1 rounded-xl text-xs font-extrabold font-mono tracking-wider shadow-lg border-2 border-white"
                     style={{
                       backgroundColor: textColor,
                       color: outlineColor,
@@ -480,73 +589,73 @@ export const EmoteStudio: React.FC<EmoteStudioProps> = ({ onNotify }) => {
               </div>
             </div>
 
-            {/* Platform Sizes Grid Preview */}
             <div className="space-y-3 border-t border-slate-800 pt-3">
               <div className="text-xs font-bold text-slate-300 font-mono flex items-center justify-between">
-                <span>Multi-Platform Auto-Resized Previews:</span>
-                <span className="text-[10px] text-slate-500">Instant Export Standard</span>
+                <span>Multi-Platform Auto-Resized PNG Exporters:</span>
+                <span className="text-[10px] text-emerald-400">{isExporting ? 'Rendering PNG...' : 'Exact Pixel Export'}</span>
               </div>
 
               <div className="grid grid-cols-3 gap-3">
-                {/* Twitch Sizes */}
                 <div className="p-3 rounded-2xl bg-slate-950 border border-slate-800 space-y-2 text-center">
-                  <div className="text-[10px] font-bold text-purple-400 font-mono">Twitch Emotes</div>
+                  <div className="text-[10px] font-bold text-purple-400 font-mono">Twitch Emote</div>
                   <div className="flex items-center justify-center gap-2 py-1">
-                    <img src={currentEmoteImage} alt="Twitch 28" className="w-7 h-7 object-contain" />
-                    <img src={currentEmoteImage} alt="Twitch 56" className="w-9 h-9 object-contain" />
-                    <img src={currentEmoteImage} alt="Twitch 112" className="w-12 h-12 object-contain" />
+                    <img src={currentEmoteImage} alt="Twitch 28" className="w-7 h-7 rounded-md object-cover" />
+                    <img src={currentEmoteImage} alt="Twitch 56" className="w-9 h-9 rounded-md object-cover" />
+                    <img src={currentEmoteImage} alt="Twitch 112" className="w-12 h-12 rounded-lg object-cover" />
                   </div>
-                  <div className="text-[9px] text-slate-500 font-mono">28px • 56px • 112px</div>
+                  <div className="text-[9px] text-slate-500 font-mono">112×112 PNG</div>
                   <button
                     type="button"
+                    disabled={isExporting}
                     onClick={() => handleExportEmote('twitch')}
-                    className="w-full py-1.5 rounded-xl bg-purple-600 hover:bg-purple-500 text-white text-[10px] font-bold flex items-center justify-center gap-1"
+                    className="w-full py-1.5 rounded-xl bg-purple-600 hover:bg-purple-500 text-white text-[10px] font-bold flex items-center justify-center gap-1 cursor-pointer"
                   >
-                    <Download className="w-3 h-3" /> Twitch Pack
+                    <Download className="w-3 h-3" /> Twitch PNG
                   </button>
                 </div>
 
-                {/* Discord Sticker */}
                 <div className="p-3 rounded-2xl bg-slate-950 border border-slate-800 space-y-2 text-center">
                   <div className="text-[10px] font-bold text-cyan-400 font-mono">Discord Sticker</div>
                   <div className="py-1">
-                    <img src={currentEmoteImage} alt="Discord 320" className="w-12 h-12 mx-auto object-contain" />
+                    <img src={currentEmoteImage} alt="Discord 320" className="w-12 h-12 mx-auto rounded-lg object-cover" />
                   </div>
-                  <div className="text-[9px] text-slate-500 font-mono">320px • PNG / APNG</div>
+                  <div className="text-[9px] text-slate-500 font-mono">320×320 PNG</div>
                   <button
                     type="button"
+                    disabled={isExporting}
                     onClick={() => handleExportEmote('discord')}
-                    className="w-full py-1.5 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white text-[10px] font-bold flex items-center justify-center gap-1"
+                    className="w-full py-1.5 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white text-[10px] font-bold flex items-center justify-center gap-1 cursor-pointer"
                   >
-                    <Download className="w-3 h-3" /> Discord Pack
+                    <Download className="w-3 h-3" /> Discord PNG
                   </button>
                 </div>
 
-                {/* YouTube Badges */}
                 <div className="p-3 rounded-2xl bg-slate-950 border border-slate-800 space-y-2 text-center">
-                  <div className="text-[10px] font-bold text-red-400 font-mono">YouTube Badges</div>
+                  <div className="text-[10px] font-bold text-red-400 font-mono">YouTube Badge</div>
                   <div className="flex items-center justify-center gap-2 py-1">
-                    <img src={currentEmoteImage} alt="YT 18" className="w-5 h-5 object-contain" />
-                    <img src={currentEmoteImage} alt="YT 36" className="w-8 h-8 object-contain" />
-                    <img src={currentEmoteImage} alt="YT 72" className="w-10 h-10 object-contain" />
+                    <img src={currentEmoteImage} alt="YT 18" className="w-5 h-5 rounded object-cover" />
+                    <img src={currentEmoteImage} alt="YT 36" className="w-8 h-8 rounded object-cover" />
+                    <img src={currentEmoteImage} alt="YT 72" className="w-10 h-10 rounded-md object-cover" />
                   </div>
-                  <div className="text-[9px] text-slate-500 font-mono">18px • 36px • 72px</div>
+                  <div className="text-[9px] text-slate-500 font-mono">72×72 PNG</div>
                   <button
                     type="button"
+                    disabled={isExporting}
                     onClick={() => handleExportEmote('youtube')}
-                    className="w-full py-1.5 rounded-xl bg-red-600 hover:bg-red-500 text-white text-[10px] font-bold flex items-center justify-center gap-1"
+                    className="w-full py-1.5 rounded-xl bg-red-600 hover:bg-red-500 text-white text-[10px] font-bold flex items-center justify-center gap-1 cursor-pointer"
                   >
-                    <Download className="w-3 h-3" /> YouTube Pack
+                    <Download className="w-3 h-3" /> YouTube PNG
                   </button>
                 </div>
               </div>
 
               <button
                 type="button"
+                disabled={isExporting}
                 onClick={() => handleExportEmote('hd_png')}
-                className="w-full py-3 rounded-2xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-bold text-xs shadow-lg shadow-emerald-900/30 flex items-center justify-center gap-2"
+                className="w-full py-3 rounded-2xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-bold text-xs shadow-lg shadow-emerald-900/30 flex items-center justify-center gap-2 cursor-pointer"
               >
-                <Download className="w-4 h-4" /> Download 4K HD Vector Sticker (.PNG & .WEBP)
+                <Download className="w-4 h-4" /> Download 512×512 HD Transparent Sticker (.PNG)
               </button>
             </div>
           </div>

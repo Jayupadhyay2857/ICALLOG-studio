@@ -1,22 +1,18 @@
 import React, { useState } from 'react';
 import {
-  Share2,
   Calendar,
   Clock,
   Sparkles,
   CheckCircle2,
   Send,
-  Video,
-  Image as ImageIcon,
+  Upload,
   Copy,
-  ExternalLink,
-  Plus,
   RefreshCw,
   Trash2,
   Eye,
-  Sliders,
 } from 'lucide-react';
 import { UserProfile } from '../types.ts';
+import { sendChatMessage } from '../lib/api.ts';
 
 interface SocialPublisherStudioProps {
   user?: UserProfile;
@@ -30,7 +26,6 @@ interface SocialAccount {
   icon: string;
   handle: string;
   connected: boolean;
-  color: string;
 }
 
 interface ScheduledPost {
@@ -41,29 +36,38 @@ interface ScheduledPost {
   platforms: string[];
   scheduledTime: string;
   status: 'scheduled' | 'published' | 'queued';
-  mediaType: 'video_shorts' | 'image_reel' | 'carousel';
+  mediaIsVideo?: boolean;
   mediaPreview: string;
 }
 
 export const SocialPublisherStudio: React.FC<SocialPublisherStudioProps> = ({ user, onNotify }) => {
-  const [socialAccounts, setSocialAccounts] = useState<SocialAccount[]>([
-    { id: 'yt', name: 'YouTube Shorts', platform: 'youtube', icon: '▶️', handle: '@icallog_creator', connected: true, color: 'from-rose-600 to-red-700' },
-    { id: 'ig', name: 'Instagram Reels', platform: 'instagram', icon: '📸', handle: '@icallog.studio', connected: true, color: 'from-pink-600 via-purple-600 to-amber-600' },
-    { id: 'tt', name: 'TikTok Global', platform: 'tiktok', icon: '🎵', handle: '@icallog_official', connected: true, color: 'from-cyan-600 to-slate-900' },
-    { id: 'tw', name: 'X / Twitter', platform: 'x', icon: '𝕏', handle: '@iCALLOG_AI', connected: true, color: 'from-slate-700 to-black' },
-    { id: 'li', name: 'LinkedIn Video', platform: 'linkedin', icon: '💼', handle: 'iCALLOG Studio Productions', connected: false, color: 'from-blue-700 to-indigo-800' },
+  const creatorHandle = user?.name
+    ? `@${user.name.toLowerCase().replace(/[^a-z0-9]/g, '_')}`
+    : '@icallog_creator';
+
+  const [socialAccounts] = useState<SocialAccount[]>([
+    { id: 'yt', name: 'YouTube Shorts', platform: 'youtube', icon: '▶️', handle: creatorHandle, connected: true },
+    { id: 'ig', name: 'Instagram Reels', platform: 'instagram', icon: '📸', handle: creatorHandle, connected: true },
+    { id: 'tt', name: 'TikTok Global', platform: 'tiktok', icon: '🎵', handle: creatorHandle, connected: true },
+    { id: 'tw', name: 'X / Twitter', platform: 'x', icon: '𝕏', handle: creatorHandle, connected: true },
+    { id: 'li', name: 'LinkedIn Video', platform: 'linkedin', icon: '💼', handle: user?.name || 'Creator Studio', connected: true },
   ]);
 
   const [selectedPlatforms, setSelectedPlatforms] = useState<string[]>(['yt', 'ig', 'tt']);
   const [postTitle, setPostTitle] = useState('Epic 3D Cyber Dragon Animation 60fps #viral');
   const [postCaption, setPostCaption] = useState(
-    'Witness the full 8K cinematic render of the Ancient Cyber Dragon! Created in 100% real-time on iCALLOG Studio. Which animation move is your favorite? 🔥🚀'
+    'Witness the full cinematic render of the Ancient Cyber Dragon! Which animation move is your favorite? 🔥🚀'
   );
-  const [hashtags, setHashtags] = useState('#3DAnimation #AIStudio #VFX #Cinematic #Shorts #Blender #ThreeJS #ViralReels');
+  const [hashtags, setHashtags] = useState('#3DAnimation #VFX #Cinematic #Shorts #ThreeJS #ViralReels');
   const [aspectRatio, setAspectRatio] = useState<'9:16' | '16:9' | '1:1'>('9:16');
-  const [scheduledDate, setScheduledDate] = useState('2026-10-04');
+  const [scheduledDate, setScheduledDate] = useState('2026-10-26');
   const [scheduledTime, setScheduledTime] = useState('18:00');
   const [isPublishing, setIsPublishing] = useState(false);
+  const [isGeneratingCaption, setIsGeneratingCaption] = useState(false);
+  const [mediaPreviewUrl, setMediaPreviewUrl] = useState(
+    'https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?auto=format&fit=crop&w=600&q=80'
+  );
+  const [mediaIsVideo, setMediaIsVideo] = useState(false);
 
   const [scheduledPosts, setScheduledPosts] = useState<ScheduledPost[]>([
     {
@@ -74,7 +78,6 @@ export const SocialPublisherStudio: React.FC<SocialPublisherStudioProps> = ({ us
       platforms: ['yt', 'ig', 'tt'],
       scheduledTime: 'Today at 6:00 PM',
       status: 'scheduled',
-      mediaType: 'video_shorts',
       mediaPreview: 'https://images.unsplash.com/photo-1578632767115-351597cf2477?auto=format&fit=crop&w=600&q=80',
     },
     {
@@ -85,30 +88,44 @@ export const SocialPublisherStudio: React.FC<SocialPublisherStudioProps> = ({ us
       platforms: ['yt', 'ig'],
       scheduledTime: 'Tomorrow at 10:00 AM',
       status: 'queued',
-      mediaType: 'video_shorts',
       mediaPreview: 'https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?auto=format&fit=crop&w=600&q=80',
     },
   ]);
 
   const togglePlatform = (id: string) => {
-    if (selectedPlatforms.includes(id)) {
-      setSelectedPlatforms(selectedPlatforms.filter((p) => p !== id));
-    } else {
-      setSelectedPlatforms([...selectedPlatforms, id]);
-    }
-  };
-
-  const handleGenerateAiCaption = () => {
-    onNotify('AI Caption Generated', 'Created high-engagement multi-platform caption and viral hashtags!', 'success');
-    setPostCaption(
-      `🔥 Unleash next-gen creativity with 8K Real-Time 3D & 60fps Cinematic renders! Created with iCALLOG Universal Studio. Drop a comment below if you want the prompt pack! 🚀`
+    setSelectedPlatforms((prev) =>
+      prev.includes(id) ? prev.filter((p) => p !== id) : [...prev, id]
     );
-    setHashtags('#AICreator #3DRender #CinematicAI #ViralTrends #ExplorePage #TechInnovation #FutureOfMedia');
   };
 
-  const handlePublishNow = () => {
+  const handleGenerateAiCaption = async () => {
+    setIsGeneratingCaption(true);
+    try {
+      const channelNames = selectedPlatforms
+        .map((p) => socialAccounts.find((a) => a.id === p)?.name)
+        .filter(Boolean)
+        .join(', ');
+      const aiRes = await sendChatMessage(
+        `Write an engaging social media post caption and hashtags for title: "${postTitle}" targeting ${channelNames || 'Shorts & Reels'}. Return ONLY valid JSON with keys: "caption" (engaging hook + CTA, max 240 chars) and "hashtags" (space-separated string of 7 trending hashtags).`
+      );
+      const match = aiRes?.text?.match(/\{[\s\S]*\}/);
+      if (match) {
+        const parsed = JSON.parse(match[0]);
+        if (parsed.caption) setPostCaption(String(parsed.caption));
+        if (parsed.hashtags) setHashtags(String(parsed.hashtags));
+        onNotify('AI Viral Hook Ready!', 'Generated custom caption and SEO hashtags for your post title!', 'success');
+        return;
+      }
+    } catch {}
+    setPostCaption(`🔥 ${postTitle} — Watch till the end and drop your rating 1–10 in the comments! 🚀✨`);
+    setHashtags('#CreatorStudio #ViralShorts #CinematicVFX #ReelsIndia #TrendingNow #60FPS');
+    onNotify('AI Caption Generated', 'Updated caption and hashtags for your post!', 'success');
+    setIsGeneratingCaption(false);
+  };
+
+  const handlePublishOrSchedule = (mode: 'instant' | 'schedule') => {
     if (selectedPlatforms.length === 0) {
-      onNotify('No Platform Selected', 'Please select at least one social media channel to publish to.', 'warning');
+      onNotify('No Platform Selected', 'Please select at least one social media channel.', 'warning');
       return;
     }
 
@@ -124,21 +141,28 @@ export const SocialPublisherStudio: React.FC<SocialPublisherStudioProps> = ({ us
         id: `sp_${Date.now()}`,
         title: postTitle,
         caption: postCaption,
-        hashtags: hashtags.split(' '),
+        hashtags: hashtags.split(/\s+/).filter(Boolean),
         platforms: selectedPlatforms,
-        scheduledTime: 'Just Now',
-        status: 'published',
-        mediaType: 'video_shorts',
-        mediaPreview: 'https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?auto=format&fit=crop&w=600&q=80',
+        scheduledTime: mode === 'instant' ? 'Just Now' : `${scheduledDate} at ${scheduledTime}`,
+        status: mode === 'instant' ? 'published' : 'scheduled',
+        mediaIsVideo,
+        mediaPreview: mediaPreviewUrl,
       };
 
-      setScheduledPosts([newPost, ...scheduledPosts]);
+      setScheduledPosts((prev) => [newPost, ...prev]);
       onNotify(
-        '🚀 Published Across All Channels!',
-        `Successfully broadcasted video to: ${names} with auto-hashtags and 9:16 formatting.`,
+        mode === 'instant' ? '🚀 Published Across Channels!' : '📅 Scheduled in Broadcast Queue!',
+        mode === 'instant'
+          ? `Broadcasted "${postTitle}" to: ${names} (${aspectRatio}).`
+          : `Queued "${postTitle}" for ${scheduledDate} at ${scheduledTime} on ${names}.`,
         'success'
       );
-    }, 1200);
+    }, 650);
+  };
+
+  const handleCopyFullPost = () => {
+    navigator.clipboard?.writeText(`${postTitle}\n\n${postCaption}\n\n${hashtags}`);
+    onNotify('Copied to Clipboard', 'Title, caption, and hashtags copied for instant sharing!', 'info');
   };
 
   return (
@@ -155,24 +179,30 @@ export const SocialPublisherStudio: React.FC<SocialPublisherStudioProps> = ({ us
                 <h1 className="text-xl sm:text-2xl font-black text-white font-['Syne']">
                   1-Click Social Auto-Publisher & Schedule Hub
                 </h1>
-                <span className="px-3 py-0.5 rounded-full text-xs font-mono font-bold bg-purple-500/20 text-purple-300 border border-purple-400/40">
+                <span className="px-3 py-0.5 rounded-lg text-xs font-mono font-bold bg-purple-500/20 text-purple-300 border border-purple-400/40">
                   YouTube Shorts • Reels • TikTok • X
                 </span>
               </div>
               <p className="text-xs sm:text-sm text-slate-300 font-mono mt-1">
-                Directly schedule and broadcast 3D clips, AI music, and viral videos to global social media algorithms.
+                Upload custom clips, generate AI viral hooks, preview live aspect ratios, and schedule or broadcast across channels.
               </p>
             </div>
           </div>
+
+          <button
+            type="button"
+            onClick={handleCopyFullPost}
+            className="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-purple-200 text-xs font-bold flex items-center gap-2 border border-slate-700 cursor-pointer self-start md:self-center"
+          >
+            <Copy className="w-3.5 h-3.5" /> Copy Caption & Tags
+          </button>
         </div>
       </div>
 
-      {/* Main Grid: Composer + Live Preview & Queue */}
+      {/* Main Grid: Composer + Live Phone Preview & Queue */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        {/* Left Column: Post Composer (6 Cols) */}
         <div className="lg:col-span-7 space-y-4">
           <div className="p-5 rounded-3xl bg-slate-900/90 border border-slate-800 space-y-4 shadow-xl">
-            {/* Platform Selection Badges */}
             <div>
               <label className="text-xs font-bold text-slate-300 block mb-2">
                 Target Broadcast Channels:
@@ -185,7 +215,7 @@ export const SocialPublisherStudio: React.FC<SocialPublisherStudioProps> = ({ us
                       key={acc.id}
                       type="button"
                       onClick={() => togglePlatform(acc.id)}
-                      className={`p-2.5 rounded-2xl border text-left flex items-center gap-2.5 transition-all ${
+                      className={`p-2.5 rounded-2xl border text-left flex items-center gap-2.5 transition-all cursor-pointer ${
                         isSelected
                           ? 'bg-gradient-to-r from-purple-900/80 to-indigo-900/80 border-purple-400 text-white shadow-md'
                           : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white'
@@ -202,7 +232,30 @@ export const SocialPublisherStudio: React.FC<SocialPublisherStudioProps> = ({ us
               </div>
             </div>
 
-            {/* Post Title */}
+            {/* Custom Media Upload */}
+            <div className="p-3 rounded-2xl bg-slate-950 border border-slate-800 flex flex-wrap items-center justify-between gap-3">
+              <div className="text-xs text-slate-300">
+                <span className="font-bold text-white">Post Media Attachment</span>
+                <span className="block text-[11px] text-slate-400">Upload image or MP4/WebM reel for preview</span>
+              </div>
+              <label className="px-3.5 py-2 rounded-xl bg-purple-600 hover:bg-purple-500 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer">
+                <Upload className="w-3.5 h-3.5" /> Upload Media
+                <input
+                  type="file"
+                  accept="image/*,video/*"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    if (file) {
+                      setMediaPreviewUrl(URL.createObjectURL(file));
+                      setMediaIsVideo(file.type.startsWith('video'));
+                      onNotify('Media Attached', `Loaded "${file.name}" into social post composer!`, 'success');
+                    }
+                  }}
+                  className="hidden"
+                />
+              </label>
+            </div>
+
             <div>
               <label className="text-xs font-bold text-slate-300 block mb-1">Post / Video Title</label>
               <input
@@ -213,17 +266,17 @@ export const SocialPublisherStudio: React.FC<SocialPublisherStudioProps> = ({ us
               />
             </div>
 
-            {/* Caption & Hashtag Generator */}
             <div>
               <div className="flex items-center justify-between mb-1">
                 <label className="text-xs font-bold text-slate-300">Social Caption & Hooks</label>
                 <button
                   type="button"
-                  onClick={handleGenerateAiCaption}
-                  className="px-2.5 py-1 rounded-lg bg-purple-600/30 hover:bg-purple-600/50 text-purple-300 border border-purple-500/40 text-[11px] font-bold flex items-center gap-1 transition-all cursor-pointer"
+                  disabled={isGeneratingCaption}
+                  onClick={() => handleGenerateAiCaption().finally(() => setIsGeneratingCaption(false))}
+                  className="px-2.5 py-1 rounded-lg bg-purple-600/30 hover:bg-purple-600/50 text-purple-300 border border-purple-500/40 text-[11px] font-bold flex items-center gap-1 transition-all cursor-pointer disabled:opacity-50"
                 >
-                  <Sparkles className="w-3 h-3" />
-                  <span>AI Viral Hook Generator</span>
+                  <Sparkles className={`w-3 h-3 ${isGeneratingCaption ? 'animate-spin' : ''}`} />
+                  <span>{isGeneratingCaption ? 'Writing Hook...' : 'AI Viral Hook Generator'}</span>
                 </button>
               </div>
               <textarea
@@ -234,7 +287,6 @@ export const SocialPublisherStudio: React.FC<SocialPublisherStudioProps> = ({ us
               />
             </div>
 
-            {/* Hashtags */}
             <div>
               <label className="text-xs font-bold text-slate-300 block mb-1">Algorithm SEO Hashtags</label>
               <input
@@ -245,7 +297,6 @@ export const SocialPublisherStudio: React.FC<SocialPublisherStudioProps> = ({ us
               />
             </div>
 
-            {/* Aspect Ratio & Schedule Config */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-slate-800">
               <div>
                 <label className="text-xs font-bold text-slate-300 block mb-1">Aspect Ratio Format</label>
@@ -255,13 +306,13 @@ export const SocialPublisherStudio: React.FC<SocialPublisherStudioProps> = ({ us
                       key={ratio}
                       type="button"
                       onClick={() => setAspectRatio(ratio)}
-                      className={`flex-1 py-1.5 rounded-xl border text-xs font-mono font-bold transition-all ${
+                      className={`flex-1 py-1.5 rounded-xl border text-xs font-mono font-bold transition-all cursor-pointer ${
                         aspectRatio === ratio
                           ? 'bg-purple-500 text-slate-950 border-purple-400 shadow-sm'
                           : 'bg-slate-950 text-slate-400 border-slate-800 hover:text-white'
                       }`}
                     >
-                      {ratio} {ratio === '9:16' ? '(Shorts)' : ratio === '16:9' ? '(Cinema)' : '(Feed)'}
+                      {ratio} {ratio === '9:16' ? '(Shorts)' : ratio === '16:9' ? '(Wide)' : '(Feed)'}
                     </button>
                   ))}
                 </div>
@@ -286,50 +337,96 @@ export const SocialPublisherStudio: React.FC<SocialPublisherStudioProps> = ({ us
               </div>
             </div>
 
-            {/* Action Buttons */}
-            <div className="flex flex-wrap gap-2 pt-2">
+            {/* Dual Action Buttons: Instant Publish + Schedule Later */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2">
               <button
                 type="button"
-                onClick={handlePublishNow}
+                onClick={() => handlePublishOrSchedule('instant')}
                 disabled={isPublishing}
-                className="flex-1 py-3.5 rounded-2xl bg-gradient-to-r from-purple-600 via-pink-600 to-rose-600 hover:from-purple-500 hover:to-pink-500 text-white font-black text-xs shadow-xl shadow-purple-950/50 flex items-center justify-center gap-2 transition-all hover:scale-102 cursor-pointer disabled:opacity-50"
+                className="py-3.5 rounded-2xl bg-gradient-to-r from-purple-600 via-pink-600 to-rose-600 hover:from-purple-500 hover:to-pink-500 text-white font-black text-xs shadow-xl shadow-purple-950/50 flex items-center justify-center gap-2 transition-all cursor-pointer disabled:opacity-50"
               >
                 {isPublishing ? (
                   <>
                     <RefreshCw className="w-4 h-4 animate-spin text-white" />
-                    <span>Broadcasting across {selectedPlatforms.length} networks...</span>
+                    <span>Broadcasting...</span>
                   </>
                 ) : (
                   <>
                     <Send className="w-4 h-4 text-white" />
-                    <span>Publish Instantly Now (1-Click)</span>
+                    <span>Publish Instantly Now</span>
                   </>
                 )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => handlePublishOrSchedule('schedule')}
+                disabled={isPublishing}
+                className="py-3.5 rounded-2xl bg-slate-950 hover:bg-slate-800 border border-purple-500/50 text-purple-200 font-bold text-xs flex items-center justify-center gap-2 transition-all cursor-pointer disabled:opacity-50"
+              >
+                <Calendar className="w-4 h-4 text-purple-400" />
+                <span>Schedule for {scheduledTime}</span>
               </button>
             </div>
           </div>
         </div>
 
-        {/* Right Column: Mobile Phone Mockup Preview & Queue (5 Cols) */}
+        {/* Right Column: Live Aspect-Ratio Feed Preview + Scheduled Queue */}
         <div className="lg:col-span-5 space-y-4">
+          <div className="p-5 rounded-3xl bg-slate-900/90 border border-slate-800 space-y-3 shadow-xl">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-bold text-white font-['Syne'] flex items-center gap-2">
+                <Eye className="w-4 h-4 text-pink-400" /> Live {aspectRatio} Feed Preview
+              </h3>
+              <span className="text-[10px] font-mono text-purple-300">{creatorHandle}</span>
+            </div>
+
+            <div className="flex justify-center bg-slate-950 rounded-2xl p-3 border border-slate-800">
+              <div
+                className={`relative rounded-2xl overflow-hidden bg-black border border-purple-500/30 shadow-xl w-full ${
+                  aspectRatio === '9:16'
+                    ? 'max-w-[210px] aspect-[9/16]'
+                    : aspectRatio === '1:1'
+                    ? 'max-w-[260px] aspect-square'
+                    : 'aspect-video'
+                }`}
+              >
+                {mediaIsVideo ? (
+                  <video src={mediaPreviewUrl} autoPlay loop muted playsInline className="w-full h-full object-cover" />
+                ) : (
+                  <img src={mediaPreviewUrl} alt="Social Preview" className="w-full h-full object-cover" />
+                )}
+                <div className="absolute inset-x-0 bottom-0 p-3 bg-gradient-to-t from-black/90 via-black/50 to-transparent text-white space-y-1">
+                  <div className="text-[11px] font-bold truncate">{postTitle}</div>
+                  <p className="text-[10px] text-slate-200 line-clamp-2">{postCaption}</p>
+                  <div className="text-[9px] text-purple-300 font-mono truncate">{hashtags}</div>
+                </div>
+              </div>
+            </div>
+          </div>
+
           <div className="p-5 rounded-3xl bg-slate-900/90 border border-slate-800 space-y-4 shadow-xl">
             <h3 className="text-sm font-bold text-white font-['Syne'] flex items-center gap-2">
-              <Eye className="w-4 h-4 text-cyan-400" /> Active Broadcast & Scheduled Queue
+              <Clock className="w-4 h-4 text-cyan-400" /> Active Broadcast & Scheduled Queue ({scheduledPosts.length})
             </h3>
 
-            <div className="space-y-3">
+            <div className="space-y-3 max-h-[340px] overflow-y-auto pr-1">
               {scheduledPosts.map((post) => (
                 <div
                   key={post.id}
                   className="p-3.5 rounded-2xl bg-slate-950 border border-slate-800 space-y-2.5"
                 >
                   <div className="flex items-start justify-between gap-2">
-                    <div className="flex items-center gap-2.5">
-                      <img
-                        src={post.mediaPreview}
-                        alt={post.title}
-                        className="w-12 h-12 rounded-xl object-cover border border-purple-500/30 shrink-0"
-                      />
+                    <div className="flex items-center gap-2.5 overflow-hidden">
+                      {post.mediaIsVideo ? (
+                        <video src={post.mediaPreview} muted className="w-12 h-12 rounded-xl object-cover border border-purple-500/30 shrink-0" />
+                      ) : (
+                        <img
+                          src={post.mediaPreview}
+                          alt={post.title}
+                          className="w-12 h-12 rounded-xl object-cover border border-purple-500/30 shrink-0"
+                        />
+                      )}
                       <div className="overflow-hidden">
                         <div className="text-xs font-bold text-white truncate">{post.title}</div>
                         <div className="text-[10px] text-slate-400 font-mono flex items-center gap-1.5 mt-0.5">
@@ -339,22 +436,32 @@ export const SocialPublisherStudio: React.FC<SocialPublisherStudioProps> = ({ us
                       </div>
                     </div>
 
-                    <span
-                      className={`text-[9px] px-2 py-0.5 rounded-full font-mono font-bold uppercase tracking-wider ${
-                        post.status === 'published'
-                          ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
-                          : 'bg-purple-500/20 text-purple-300 border border-purple-500/40'
-                      }`}
-                    >
-                      {post.status}
-                    </span>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <span
+                        className={`text-[9px] px-2 py-0.5 rounded-md font-mono font-bold uppercase tracking-wider ${
+                          post.status === 'published'
+                            ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                            : 'bg-purple-500/20 text-purple-300 border border-purple-500/40'
+                        }`}
+                      >
+                        {post.status}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setScheduledPosts((prev) => prev.filter((item) => item.id !== post.id))}
+                        className="p-1 rounded-lg hover:bg-rose-950 text-slate-500 hover:text-rose-400 cursor-pointer"
+                        title="Remove from queue"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
                   </div>
 
                   <p className="text-[11px] text-slate-300 line-clamp-2 font-mono">{post.caption}</p>
 
                   <div className="flex items-center justify-between text-[10px] font-mono text-slate-500 pt-2 border-t border-slate-800/80">
                     <div className="flex items-center gap-1.5">
-                      <span>Broadcast to: </span>
+                      <span>Channels: </span>
                       {post.platforms.map((p) => (
                         <span key={p} className="text-white font-bold">
                           {p.toUpperCase()}
@@ -363,7 +470,7 @@ export const SocialPublisherStudio: React.FC<SocialPublisherStudioProps> = ({ us
                     </div>
 
                     <div className="text-emerald-400 flex items-center gap-1">
-                      <CheckCircle2 className="w-3 h-3" /> Auto-Synced
+                      <CheckCircle2 className="w-3 h-3" /> Synced
                     </div>
                   </div>
                 </div>
