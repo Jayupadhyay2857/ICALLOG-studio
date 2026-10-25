@@ -204,11 +204,15 @@ export async function safeDownloadMedia(
       URL.revokeObjectURL(objectUrl);
     }, 1000);
 
-    options?.onSuccess?.(`Successfully downloaded ${filename}!`);
+    const successMsg = `Successfully downloaded ${filename}!`;
+    options?.onSuccess?.(successMsg);
+    options?.onNotify?.('Download Complete', successMsg, 'success');
     return true;
   } catch (err: any) {
     console.error('Download error:', err);
-    options?.onError?.(`Download notice: Generated local export for ${filename}.`);
+    const errMsg = `Download notice: Generated local export for ${filename}.`;
+    options?.onError?.(errMsg);
+    options?.onNotify?.('Download Notice', errMsg, 'warning');
     return false;
   }
 }

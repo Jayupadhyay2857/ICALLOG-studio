@@ -214,7 +214,21 @@ export function calculateAdaptivePrompterSpeed(
 }
 
 export function setupStudioWebSocketServer(server: HttpServer) {
-  const wss = new WebSocketServer({ server, path: '/ws/studio' });
+  const wss = new WebSocketServer({ noServer: true });
+
+  server.on('upgrade', (request, socket, head) => {
+    try {
+      const host = request.headers.host || 'localhost';
+      const { pathname } = new URL(request.url || '/', `http://${host}`);
+      if (pathname === '/ws/studio') {
+        wss.handleUpgrade(request, socket, head, (ws) => {
+          wss.emit('connection', ws, request);
+        });
+      }
+    } catch (err) {
+      console.warn('[StudioWS] Upgrade parse error:', err);
+    }
+  });
 
   wss.on('connection', (ws: WebSocket) => {
     let currentRoomId = 'main_studio';

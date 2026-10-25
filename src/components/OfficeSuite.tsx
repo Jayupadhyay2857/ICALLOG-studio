@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   FileText,
   Presentation,
@@ -289,6 +289,28 @@ export const OfficeSuite: React.FC<OfficeSuiteProps> = ({
   const [isPresenting, setIsPresenting] = useState(false);
 
   const activeSlide = slides[activeSlideIdx] || slides[0];
+
+  useEffect(() => {
+    if (!isPresenting) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setIsPresenting(false);
+      } else if (e.key === 'ArrowRight' || e.key === ' ') {
+        setActiveSlideIdx((prev) => Math.min(slides.length - 1, prev + 1));
+      } else if (e.key === 'ArrowLeft') {
+        setActiveSlideIdx((prev) => Math.max(0, prev - 1));
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isPresenting, slides.length]);
+
+  const themeBgClasses: Record<typeof slideTheme, string> = {
+    cyber: 'from-slate-950 via-slate-900 to-indigo-950 border-slate-800',
+    executive: 'from-slate-900 via-blue-950 to-slate-950 border-blue-800/50',
+    neon: 'from-purple-950 via-slate-950 to-cyan-950 border-purple-500/40',
+    minimal: 'from-zinc-900 via-neutral-900 to-zinc-950 border-zinc-700',
+  };
 
   const handleAddSlide = () => {
     const newSlide: Slide = {
@@ -664,7 +686,22 @@ export const OfficeSuite: React.FC<OfficeSuiteProps> = ({
               </span>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="flex items-center gap-1 bg-slate-950 p-1 rounded-xl border border-slate-800">
+                {(['cyber', 'executive', 'neon', 'minimal'] as const).map((th) => (
+                  <button
+                    key={th}
+                    type="button"
+                    onClick={() => setSlideTheme(th)}
+                    className={`px-2 py-1 rounded-lg text-[10px] font-mono uppercase transition-colors ${
+                      slideTheme === th ? 'bg-amber-500 text-slate-950 font-bold' : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    {th}
+                  </button>
+                ))}
+              </div>
+
               <button
                 onClick={handleAddSlide}
                 className="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold flex items-center gap-1.5 shadow-md shadow-indigo-900/30"
@@ -725,7 +762,7 @@ export const OfficeSuite: React.FC<OfficeSuiteProps> = ({
             {/* Center Canvas: Active Slide Visualizer & In-Place Editor */}
             <div className="lg:col-span-9 space-y-4">
               {/* Slide Screen Stage */}
-              <div className="relative aspect-video rounded-3xl overflow-hidden p-8 sm:p-12 flex flex-col justify-between shadow-2xl bg-gradient-to-br from-slate-950 via-slate-900 to-slate-950 border border-slate-800">
+              <div className={`relative aspect-video rounded-3xl overflow-hidden p-8 sm:p-12 flex flex-col justify-between shadow-2xl bg-gradient-to-br ${themeBgClasses[slideTheme]} border`}>
                 {/* Slide Header */}
                 <div className="space-y-2">
                   <div className="flex items-center justify-between">
@@ -923,6 +960,75 @@ export const OfficeSuite: React.FC<OfficeSuiteProps> = ({
           <div className="p-4 rounded-2xl bg-slate-900/60 border border-slate-800 text-[11px] text-slate-400 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 font-mono">
             <div>Spreadsheet formulas calculate dynamically. Click any cell to edit or inspect its raw formula.</div>
             <div className="text-emerald-400 font-bold">Standard Excel / Google Sheets CSV Compatible</div>
+          </div>
+        </div>
+      )}
+
+      {/* Full-Screen Interactive Slide Show Presentation Mode */}
+      {isPresenting && (
+        <div className="fixed inset-0 z-[9999] bg-black/95 backdrop-blur-xl flex flex-col justify-between p-4 sm:p-10">
+          <div className="flex items-center justify-between text-xs font-mono text-slate-300">
+            <div className="flex items-center gap-3">
+              <span className="px-3 py-1 rounded-lg bg-amber-500/20 text-amber-300 border border-amber-500/40 font-bold">
+                LIVE PRESENTATION • SLIDE {activeSlideIdx + 1} / {slides.length}
+              </span>
+              <span className="hidden sm:inline text-slate-400">Use Left / Right Arrow Keys or Buttons to Navigate</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setIsPresenting(false)}
+              className="px-4 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-bold text-xs"
+            >
+              ✕ Exit Slide Show (Esc)
+            </button>
+          </div>
+
+          <div className={`my-auto max-w-5xl w-full mx-auto aspect-video rounded-3xl p-6 sm:p-14 flex flex-col justify-between bg-gradient-to-br ${themeBgClasses[slideTheme]} border shadow-2xl overflow-y-auto`}>
+            <div className="space-y-3">
+              <span className="inline-block px-3 py-1 rounded-lg bg-amber-500/20 text-amber-300 border border-amber-500/30 text-xs font-mono font-bold uppercase">
+                {activeSlide.tag}
+              </span>
+              <h1 className="text-2xl sm:text-5xl font-black text-white font-['Syne'] tracking-tight">
+                {activeSlide.title}
+              </h1>
+              <p className="text-sm sm:text-xl text-cyan-300 font-medium">{activeSlide.subtitle}</p>
+            </div>
+
+            <ul className="space-y-3 sm:space-y-4 my-4">
+              {activeSlide.bullets.map((b, bi) => (
+                <li key={bi} className="flex items-start gap-3 text-sm sm:text-xl text-slate-100">
+                  <span className="w-2.5 h-2.5 rounded-full bg-amber-400 mt-2 shrink-0" />
+                  <span>{b}</span>
+                </li>
+              ))}
+            </ul>
+
+            <div className="flex items-center justify-between pt-4 border-t border-white/10 text-xs font-mono text-slate-400">
+              <span>iCALLOG PRESENTATION ENGINE</span>
+              <span>{activeSlide.notes}</span>
+            </div>
+          </div>
+
+          <div className="flex items-center justify-center gap-4">
+            <button
+              type="button"
+              disabled={activeSlideIdx === 0}
+              onClick={() => setActiveSlideIdx((prev) => Math.max(0, prev - 1))}
+              className="px-5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-white text-xs font-bold"
+            >
+              ◀ Previous Slide
+            </button>
+            <span className="text-xs font-mono text-amber-300 font-bold">
+              {activeSlideIdx + 1} / {slides.length}
+            </span>
+            <button
+              type="button"
+              disabled={activeSlideIdx >= slides.length - 1}
+              onClick={() => setActiveSlideIdx((prev) => Math.min(slides.length - 1, prev + 1))}
+              className="px-5 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-40 text-slate-950 text-xs font-bold"
+            >
+              Next Slide ▶
+            </button>
           </div>
         </div>
       )}

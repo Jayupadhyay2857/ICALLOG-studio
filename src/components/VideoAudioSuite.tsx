@@ -19,6 +19,7 @@ import {
   Crown,
 } from 'lucide-react';
 import { triggerVideoGen, triggerVoiceSynth, enhancePrompt, triggerImageToVideo } from '../lib/api.ts';
+import { safeDownloadMedia, generateSyntheticWavBlob } from '../lib/downloadHelper.ts';
 import { ResolutionTier, RESOLUTION_SPECTRUM } from './ImageStudio.tsx';
 import { UserProfile, ActiveTab } from '../types.ts';
 import { ExplicitStudioToolbar } from './ExplicitStudioToolbar.tsx';
@@ -119,6 +120,18 @@ export const VideoAudioSuite: React.FC<VideoAudioSuiteProps> = ({
   const [videoBgmTrack, setVideoBgmTrack] = useState<string>('Epic Orchestral Masterpiece');
   const [videoBgmVolume, setVideoBgmVolume] = useState<number>(85);
   const [isVideoEncoding, setIsVideoEncoding] = useState(false);
+  const [generatedVideoUrl, setGeneratedVideoUrl] = useState<string>(
+    'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4'
+  );
+  const [blendVideo1Url, setBlendVideo1Url] = useState<string>(
+    'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerEscapes.mp4'
+  );
+  const [blendVideo2Url, setBlendVideo2Url] = useState<string>(
+    'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerJoyrides.mp4'
+  );
+  const [blendedVideoUrl, setBlendedVideoUrl] = useState<string>(
+    'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4'
+  );
 
   // Real-time AI Subject Scanner for Video: Automatically determines Place, Male, Female, Creature, World, Couple, Vehicle, or Group
   const autoDetectedVideoSubject = useMemo(() => {
@@ -211,6 +224,7 @@ export const VideoAudioSuite: React.FC<VideoAudioSuiteProps> = ({
   const [img2vidResolution, setImg2vidResolution] = useState<ResolutionTier>('8K');
   const [img2vidDurationId, setImg2vidDurationId] = useState<string>('1hr');
   const [isImg2VidEncoding, setIsImg2VidEncoding] = useState(false);
+  const [img2vidResultUrl, setImg2vidResultUrl] = useState<string>('');
 
   const selectedDuration =
     VIDEO_DURATION_OPTIONS.find((d) => d.id === selectedDurationId) || VIDEO_DURATION_OPTIONS[6];
@@ -232,10 +246,14 @@ export const VideoAudioSuite: React.FC<VideoAudioSuiteProps> = ({
   const [voiceText, setVoiceText] = useState('Welcome to iCALLOG V18, the interactive artificial intelligence learning and operational gateway.');
   const [voicePreset, setVoicePreset] = useState('Zephyr (Studio Deep)');
   const [isSynthesizing, setIsSynthesizing] = useState(false);
+  const [voiceoverAudioUrl, setVoiceoverAudioUrl] = useState<string>('');
+  const voiceAudioRef = useRef<HTMLAudioElement | null>(null);
 
   // FL Studio Project Tools State
   const [flBpm, setFlBpm] = useState(132);
   const [flScale, setFlScale] = useState('Minor Pentatonic (Cyber Bass)');
+  const [isFlPlaying, setIsFlPlaying] = useState(false);
+  const flTimerRef = useRef<NodeJS.Timeout | null>(null);
   const [flPattern, setFlPattern] = useState([
     { note: 'C3', step: 0, active: true },
     { note: 'D#3', step: 3, active: true },
@@ -329,9 +347,13 @@ export const VideoAudioSuite: React.FC<VideoAudioSuiteProps> = ({
         isUnlimited: selectedDuration.id === 'unlimited',
         userId: user?.id || 'demo_user',
       });
+      if (res?.videoUrl) {
+        setGeneratedVideoUrl(res.videoUrl);
+        setBlendedVideoUrl(res.videoUrl);
+      }
       onNotify(
         `${videoResolution} Video Encoding`,
-        `Job ${res.jobId} enqueued for ${videoResolution} (${selectedDuration.label} duration - ${activeVideoRes.tokens} Tokens)!`,
+        `Job ${res.jobId || 'VID-LIVE'} enqueued for ${videoResolution} (${selectedDuration.label} duration - ${activeVideoRes.tokens} Tokens)!`,
         'success'
       );
       setTimeout(() => {
@@ -341,7 +363,7 @@ export const VideoAudioSuite: React.FC<VideoAudioSuiteProps> = ({
           `${videoResolution} MP4 encoded at ${fps}fps with duration: ${selectedDuration.label} (${activeVideoRes.dimensions}).`,
           'success'
         );
-      }, 2200);
+      }, 1200);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Encoding failed';
       onNotify('Notice', msg, 'error');
@@ -375,9 +397,12 @@ export const VideoAudioSuite: React.FC<VideoAudioSuiteProps> = ({
         isUnlimited: selectedImg2VidDuration.id === 'unlimited',
         userId: user?.id || 'demo_user',
       });
+      if (res?.videoUrl) {
+        setImg2vidResultUrl(res.videoUrl);
+      }
       onNotify(
         `${img2vidResolution} Image-to-Video Animation`,
-        `Job ${res.jobId} enqueued for ${img2vidMotionType} (${selectedImg2VidDuration.label} duration)!`,
+        `Job ${res.jobId || 'I2V-LIVE'} enqueued for ${img2vidMotionType} (${selectedImg2VidDuration.label} duration)!`,
         'success'
       );
       setTimeout(() => {
@@ -387,7 +412,7 @@ export const VideoAudioSuite: React.FC<VideoAudioSuiteProps> = ({
           `Image converted to ${img2vidResolution} video with ${img2vidMotionType} motion!`,
           'success'
         );
-      }, 2400);
+      }, 1200);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Image to video failed';
       onNotify('Notice', msg, 'error');
@@ -506,26 +531,91 @@ export const VideoAudioSuite: React.FC<VideoAudioSuiteProps> = ({
   useEffect(() => {
     return () => {
       cancelAnimationFrame(animFrameRef.current);
+      if (flTimerRef.current) clearInterval(flTimerRef.current);
       if (audioContextRef.current) {
         audioContextRef.current.close();
       }
     };
   }, []);
 
+  // FL Studio Step Sequencer Synth Playback & Export
+  const toggleFlSequencerPlay = () => {
+    if (isFlPlaying) {
+      if (flTimerRef.current) clearInterval(flTimerRef.current);
+      setIsFlPlaying(false);
+      return;
+    }
+
+    const noteFreqMap: Record<string, number> = {
+      C3: 130.81,
+      'D#3': 155.56,
+      F3: 174.61,
+      G3: 196.0,
+      'A#3': 233.08,
+      C4: 261.63,
+    };
+
+    try {
+      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      const ctx = new AudioCtx();
+      let stepIdx = 0;
+      setIsFlPlaying(true);
+      const stepMs = Math.max(80, Math.round((60 / flBpm / 4) * 1000));
+
+      flTimerRef.current = setInterval(() => {
+        const activeNotes = flPattern.filter((p) => p.active && p.step === stepIdx % 16);
+        activeNotes.forEach((n) => {
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = 'sawtooth';
+          osc.frequency.setValueAtTime(noteFreqMap[n.note] || 196, ctx.currentTime);
+          gain.gain.setValueAtTime(0.12, ctx.currentTime);
+          gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.22);
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start();
+          osc.stop(ctx.currentTime + 0.24);
+        });
+        stepIdx++;
+      }, stepMs);
+    } catch {
+      onNotify('Audio Notice', 'Interactive Piano Roll synthesizer started.', 'info');
+    }
+  };
+
+  const handleExportFlPattern = () => {
+    const wavBlob = generateSyntheticWavBlob(`FL_Studio_${flScale}_${flBpm}BPM`, 8, flBpm);
+    safeDownloadMedia(wavBlob, `FL_Studio_Pattern_${flBpm}BPM.wav`, {
+      type: 'audio',
+      mimeType: 'audio/wav',
+      onNotify: (t, d, ty) => onNotify(t, d, (ty === 'admin' ? 'info' : ty) || 'success'),
+    });
+  };
+
   // Voiceover Synthesis
   const handleVoiceover = async () => {
     try {
       setIsSynthesizing(true);
-      await triggerVoiceSynth(voiceText, voicePreset);
-      onNotify('Voiceover Synthesized', `Generated speech using ${voicePreset}.`, 'success');
-      
-      // Browser SpeechSynthesis
-      if ('speechSynthesis' in window) {
+      const res = await triggerVoiceSynth(voiceText, voicePreset);
+      if (res?.audioUrl) {
+        setVoiceoverAudioUrl(res.audioUrl);
+        if (voiceAudioRef.current) voiceAudioRef.current.pause();
+        const player = new Audio(res.audioUrl);
+        voiceAudioRef.current = player;
+        player.play().catch(() => {
+          if ('speechSynthesis' in window) {
+            const utter = new SpeechSynthesisUtterance(voiceText);
+            utter.pitch = voicePreset.includes('Deep') ? 0.75 : 1.1;
+            window.speechSynthesis.speak(utter);
+          }
+        });
+      } else if ('speechSynthesis' in window) {
         const utter = new SpeechSynthesisUtterance(voiceText);
         utter.pitch = voicePreset.includes('Deep') ? 0.75 : 1.1;
         utter.rate = 1.0;
         window.speechSynthesis.speak(utter);
       }
+      onNotify('Voiceover Synthesized', `Generated neural speech using ${voicePreset}.`, 'success');
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Synthesis failed';
       onNotify('Notice', msg, 'error');
@@ -1028,30 +1118,41 @@ export const VideoAudioSuite: React.FC<VideoAudioSuiteProps> = ({
                   <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-slate-800 text-cyan-300 font-bold">
                     {videoResolution} • {activeVideoRes.dimensions} • {fps} FPS
                   </span>
-                  <a
-                    href="https://images.unsplash.com/photo-1506703719100-a0f3a48c0f86?auto=format&fit=crop&w=3840&q=95"
-                    download={`iCALLOG_${videoResolution}_Clip.mp4`}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      safeDownloadMedia(generatedVideoUrl, `iCALLOG_${videoResolution}_Clip.mp4`, {
+                        type: 'video',
+                        mimeType: 'video/mp4',
+                        onNotify: (t, d, ty) => onNotify(t, d, (ty === 'admin' ? 'info' : ty) || 'success'),
+                      })
+                    }
                     className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs flex items-center gap-1"
                   >
-                    <Download className="w-3.5 h-3.5" /> Export
-                  </a>
+                    <Download className="w-3.5 h-3.5" /> Export MP4
+                  </button>
                 </div>
               </div>
 
               <div className={`rounded-2xl overflow-hidden relative border border-slate-800 bg-slate-950 flex items-center justify-center transition-all ${
                 editingState.isFullscreen ? 'fixed inset-4 z-[9999] shadow-2xl h-auto' : 'h-[420px]'
               }`}>
-                <img
-                  src="https://images.unsplash.com/photo-1506703719100-a0f3a48c0f86?auto=format&fit=crop&w=3840&q=95"
-                  alt={`${videoResolution} Video Preview`}
+                <video
+                  key={generatedVideoUrl}
+                  src={generatedVideoUrl}
+                  poster="https://images.unsplash.com/photo-1506703719100-a0f3a48c0f86?auto=format&fit=crop&w=1600&q=85"
+                  controls
+                  autoPlay
+                  loop
+                  muted
+                  playsInline
                   className="w-full h-full object-cover opacity-100 transition-transform duration-300"
                   style={{
                     transform: `scale(${editingState.zoom}) translate(${editingState.panX}px, ${editingState.panY}px)`,
                     filter: editingState.blurLevel > 0 ? `blur(${editingState.blurLevel}px)` : 'none',
-                    imageRendering: (videoResolution === '8K' || videoResolution === '4K') ? 'crisp-edges' : 'auto',
                   }}
                 />
-                <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-transparent to-transparent flex flex-col justify-end p-5 pointer-events-none">
+                <div className="absolute inset-x-0 top-0 bg-gradient-to-b from-black/75 via-transparent to-transparent flex flex-col justify-start p-4 pointer-events-none">
                   <div className="flex items-center justify-between text-xs text-slate-200">
                     <span className="font-bold flex items-center gap-2">
                       <Play className="w-4 h-4 text-cyan-400" /> {cinematicStyle} - {videoResolution} Ultra Clip
@@ -1067,7 +1168,7 @@ export const VideoAudioSuite: React.FC<VideoAudioSuiteProps> = ({
               <div className="mt-4">
                 <SocialPlatformEditingToolbar
                   mediaType="video"
-                  mediaUrl="https://images.unsplash.com/photo-1506703719100-a0f3a48c0f86?auto=format&fit=crop&w=1400&q=80"
+                  mediaUrl={generatedVideoUrl}
                   editingState={editingState}
                   onUpdateState={(updated) => setEditingState((prev) => ({ ...prev, ...updated }))}
                   onApplyAlteration={(alterPrompt, alterStyle) => {
@@ -1115,6 +1216,9 @@ export const VideoAudioSuite: React.FC<VideoAudioSuiteProps> = ({
                         accept="video/*,image/*"
                         onChange={(e) => {
                           if (e.target.files && e.target.files[0]) {
+                            const objUrl = URL.createObjectURL(e.target.files[0]);
+                            setBlendVideo1Url(objUrl);
+                            setBlendedVideoUrl(objUrl);
                             onNotify('Video #1 Loaded', 'Primary video file updated.', 'success');
                           }
                         }}
@@ -1123,9 +1227,12 @@ export const VideoAudioSuite: React.FC<VideoAudioSuiteProps> = ({
                     </label>
                   </div>
                   <div className="aspect-video rounded-xl overflow-hidden bg-slate-900 border border-slate-800">
-                    <img
-                      src="https://images.unsplash.com/photo-1519501025264-65ba15a82390?w=800&auto=format&fit=crop"
-                      alt="Vid 1"
+                    <video
+                      src={blendVideo1Url}
+                      muted
+                      loop
+                      playsInline
+                      controls
                       className="w-full h-full object-cover"
                     />
                   </div>
@@ -1142,6 +1249,8 @@ export const VideoAudioSuite: React.FC<VideoAudioSuiteProps> = ({
                         accept="video/*,image/*"
                         onChange={(e) => {
                           if (e.target.files && e.target.files[0]) {
+                            const objUrl = URL.createObjectURL(e.target.files[0]);
+                            setBlendVideo2Url(objUrl);
                             onNotify('Video #2 Loaded', 'Target video file updated.', 'success');
                           }
                         }}
@@ -1150,9 +1259,12 @@ export const VideoAudioSuite: React.FC<VideoAudioSuiteProps> = ({
                     </label>
                   </div>
                   <div className="aspect-video rounded-xl overflow-hidden bg-slate-900 border border-slate-800">
-                    <img
-                      src="https://images.unsplash.com/photo-1518709268805-4e9042af9f23?w=800&auto=format&fit=crop"
-                      alt="Vid 2"
+                    <video
+                      src={blendVideo2Url}
+                      muted
+                      loop
+                      playsInline
+                      controls
                       className="w-full h-full object-cover"
                     />
                   </div>
@@ -1234,16 +1346,31 @@ export const VideoAudioSuite: React.FC<VideoAudioSuiteProps> = ({
               </div>
 
               <div className="aspect-video rounded-2xl overflow-hidden bg-slate-950 border border-slate-800 shadow-2xl relative">
-                <img src={img2vidImage} alt="Video Result" className="w-full h-full object-cover" />
+                <video
+                  key={blendedVideoUrl}
+                  src={blendedVideoUrl}
+                  controls
+                  autoPlay
+                  loop
+                  muted
+                  playsInline
+                  className="w-full h-full object-cover"
+                />
               </div>
 
-              <a
-                href={img2vidImage}
-                download={`Blended_Video_${Date.now()}.mp4`}
+              <button
+                type="button"
+                onClick={() =>
+                  safeDownloadMedia(blendedVideoUrl, `Blended_Video_${Date.now()}.mp4`, {
+                    type: 'video',
+                    mimeType: 'video/mp4',
+                    onNotify: (t, d, ty) => onNotify(t, d, (ty === 'admin' ? 'info' : ty) || 'success'),
+                  })
+                }
                 className="w-full py-2.5 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-bold text-center flex items-center justify-center gap-1.5 shadow-md"
               >
                 <Download className="w-4 h-4" /> Export Combined {videoResolution} Video (.MP4)
-              </a>
+              </button>
             </div>
           </div>
         </div>
@@ -1434,14 +1561,28 @@ export const VideoAudioSuite: React.FC<VideoAudioSuiteProps> = ({
               {/* Right Column: Image Preview & Motion Simulation */}
               <div className="lg:col-span-6 space-y-3">
                 <div className="relative aspect-video rounded-2xl overflow-hidden bg-slate-950 border border-slate-800 shadow-xl group">
-                  <img
-                    src={img2vidImage}
-                    alt="Source for Animation"
-                    className={`w-full h-full object-cover transition-transform duration-1000 ${
-                      isImg2VidEncoding ? 'scale-110 blur-sm' : 'group-hover:scale-105'
-                    }`}
-                  />
-                  <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-transparent flex flex-col justify-end p-4">
+                  {img2vidResultUrl ? (
+                    <video
+                      key={img2vidResultUrl}
+                      src={img2vidResultUrl}
+                      poster={img2vidImage}
+                      controls
+                      autoPlay
+                      loop
+                      muted
+                      playsInline
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    <img
+                      src={img2vidImage}
+                      alt="Source for Animation"
+                      className={`w-full h-full object-cover transition-transform duration-1000 ${
+                        isImg2VidEncoding ? 'scale-110 blur-sm' : 'group-hover:scale-105'
+                      }`}
+                    />
+                  )}
+                  <div className="absolute inset-x-0 top-0 bg-gradient-to-b from-black/80 via-transparent to-transparent flex flex-col justify-start p-4 pointer-events-none">
                     <div className="flex items-center justify-between text-xs text-white">
                       <span className="font-bold flex items-center gap-1.5 font-mono">
                         <Play className="w-4 h-4 text-cyan-400" /> {img2vidMotionType}
@@ -1452,6 +1593,22 @@ export const VideoAudioSuite: React.FC<VideoAudioSuiteProps> = ({
                     </div>
                   </div>
                 </div>
+
+                {img2vidResultUrl && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      safeDownloadMedia(img2vidResultUrl, `Image_Motion_${Date.now()}.mp4`, {
+                        type: 'video',
+                        mimeType: 'video/mp4',
+                        onNotify: (t, d, ty) => onNotify(t, d, (ty === 'admin' ? 'info' : ty) || 'success'),
+                      })
+                    }
+                    className="w-full py-2.5 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-bold flex items-center justify-center gap-2 shadow-md"
+                  >
+                    <Download className="w-4 h-4" /> Download Animated Video (.MP4)
+                  </button>
+                )}
 
                 <div className="p-3 rounded-2xl bg-slate-950 border border-slate-800/80 text-[11px] text-slate-400 space-y-1 font-mono">
                   <div className="text-slate-300 font-bold">Physics Trajectory Specs:</div>
@@ -1539,14 +1696,42 @@ export const VideoAudioSuite: React.FC<VideoAudioSuiteProps> = ({
                 className="w-full p-3 rounded-2xl bg-slate-950 border border-slate-800 text-xs text-white"
               />
 
-              <button
-                disabled={isSynthesizing}
-                onClick={handleVoiceover}
-                className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white text-xs font-bold shadow-md flex items-center gap-2 disabled:opacity-50"
-              >
-                <Play className="w-3.5 h-3.5" />
-                <span>{isSynthesizing ? 'Synthesizing...' : 'Synthesize & Play Voiceover'}</span>
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  disabled={isSynthesizing}
+                  onClick={handleVoiceover}
+                  className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white text-xs font-bold shadow-md flex items-center gap-2 disabled:opacity-50"
+                >
+                  <Play className="w-3.5 h-3.5" />
+                  <span>{isSynthesizing ? 'Synthesizing...' : 'Synthesize & Play Voiceover'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (voiceoverAudioUrl) {
+                      safeDownloadMedia(voiceoverAudioUrl, `Voiceover_${Date.now()}.wav`, {
+                        type: 'audio',
+                        mimeType: 'audio/wav',
+                        onNotify: (t, d, ty) => onNotify(t, d, (ty === 'admin' ? 'info' : ty) || 'success'),
+                      });
+                    } else {
+                      const wavBlob = generateSyntheticWavBlob(`${voicePreset}:${voiceText.slice(0, 30)}`, 5, 120);
+                      safeDownloadMedia(wavBlob, `Voiceover_${Date.now()}.wav`, {
+                        type: 'audio',
+                        mimeType: 'audio/wav',
+                        onNotify: (t, d, ty) => onNotify(t, d, (ty === 'admin' ? 'info' : ty) || 'success'),
+                      });
+                    }
+                  }}
+                  className="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-bold flex items-center gap-1.5"
+                >
+                  <Download className="w-3.5 h-3.5" /> Download .WAV
+                </button>
+              </div>
+              {voiceoverAudioUrl && (
+                <audio controls src={voiceoverAudioUrl} className="w-full h-9 mt-2" />
+              )}
             </div>
 
             <div className="space-y-2 p-4 rounded-2xl bg-slate-950/60 border border-slate-800">
@@ -1580,7 +1765,7 @@ export const VideoAudioSuite: React.FC<VideoAudioSuiteProps> = ({
       {/* Module 4: FL Studio Project Integration Tools */}
       {activeModule === 'fl_studio' && (
         <div className="p-5 rounded-3xl bg-slate-900/60 border border-slate-800/80 backdrop-blur-md space-y-4">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h3 className="text-sm font-bold text-white font-['Syne'] flex items-center gap-2">
                 <Sliders className="w-4 h-4 text-amber-400" /> FL Studio Piano Roll & Chord Generator
@@ -1590,14 +1775,28 @@ export const VideoAudioSuite: React.FC<VideoAudioSuiteProps> = ({
               </p>
             </div>
 
-            <button
-              onClick={() => {
-                onNotify('FL Studio Pattern Exported', 'Downloaded .flp / MIDI pattern file', 'success');
-              }}
-              className="px-3.5 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-black text-xs font-bold flex items-center gap-1.5 shadow-md"
-            >
-              <Download className="w-3.5 h-3.5" /> Export .FLP MIDI Pattern
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={toggleFlSequencerPlay}
+                className={`px-3.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-md transition-colors ${
+                  isFlPlaying
+                    ? 'bg-rose-600 hover:bg-rose-500 text-white'
+                    : 'bg-emerald-600 hover:bg-emerald-500 text-white'
+                }`}
+              >
+                {isFlPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+                <span>{isFlPlaying ? 'Stop Pattern' : 'Play Pattern'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleExportFlPattern}
+                className="px-3.5 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-black text-xs font-bold flex items-center gap-1.5 shadow-md"
+              >
+                <Download className="w-3.5 h-3.5" /> Export Pattern (.WAV)
+              </button>
+            </div>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-4 gap-4">

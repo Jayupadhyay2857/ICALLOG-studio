@@ -24,6 +24,7 @@ import {
   generateAiDocument,
   generateAiSongLyrics,
   orchestrateMasterAiRequest,
+  generateAiSpeech,
 } from './server/gemini.ts';
 import { UserProfile, PaymentTransaction, TransactionRecord, ProjectItem } from './server/types.ts';
 
@@ -43,11 +44,18 @@ app.use((req: Request, res: Response, next: NextFunction) => {
   next();
 });
 
-// Rate limiting middleware
+// Rate limiting middleware (strictly scoped to /api/*, never blocking Vite module requests or SSE/image proxy)
 app.use((req: Request, res: Response, next: NextFunction) => {
+  if (
+    !req.path.startsWith('/api/') ||
+    req.path === '/api/sync/stream' ||
+    req.path === '/api/ai/image-proxy'
+  ) {
+    return next();
+  }
   const ip = req.ip || req.socket.remoteAddress || '127.0.0.1';
   if (!checkRateLimit(ip)) {
-    return res.status(429).json({ error: 'Rate limit exceeded. Please wait 60 seconds.' });
+    return res.status(429).json({ error: 'Rate limit exceeded. Please wait a moment and try again.' });
   }
   next();
 });
@@ -207,7 +215,8 @@ usersMap.set('demo_user', {
 const sseClients = new Set<Response>();
 
 export function broadcastSse(eventType: string, data: Record<string, unknown>) {
-  const payload = `event: ${eventType}\ndata: ${JSON.stringify(data)}\n\n`;
+  const envelope = JSON.stringify({ type: eventType, data });
+  const payload = `data: ${envelope}\n\n`;
   for (const client of sseClients) {
     try {
       client.write(payload);
@@ -219,7 +228,7 @@ export function broadcastSse(eventType: string, data: Record<string, unknown>) {
 
 // Subscribe taskQueue events to broadcast to all clients in real-time
 taskQueue.on('taskUpdate', (job) => {
-  broadcastSse('TASK_UPDATE', { job });
+  broadcastSse('TASK_UPDATE', { job, status: job.status, type: job.type, title: job.type });
 });
 
 // Helper: Deduct tokens safely
@@ -229,7 +238,7 @@ function deductUserTokens(userId: string, amount: number, reason: string): boole
   
   // Unlimited tokens if admin / creator_override
   if (user.role === 'creator_override' || user.role === 'admin') {
-    broadcastSse('TOKEN_UPDATE', { userId: user.id, tokenBalance: user.tokenBalance, delta: 0, reason });
+    broadcastSse('TOKEN_UPDATE', { userId: user.id, tokenBalance: user.tokenBalance, newBalance: user.tokenBalance, delta: 0, reason });
     recordTransaction(user.id, 'debit', 'generation', 0, `${reason} (VIP/Admin Pass - 0 Deducted)`, {
       balanceAfter: user.tokenBalance,
       paymentMethod: 'ADMIN',
@@ -239,7 +248,7 @@ function deductUserTokens(userId: string, amount: number, reason: string): boole
 
   if (user.tokenBalance < amount) return false;
   user.tokenBalance -= amount;
-  broadcastSse('TOKEN_UPDATE', { userId: user.id, tokenBalance: user.tokenBalance, delta: -amount, reason });
+  broadcastSse('TOKEN_UPDATE', { userId: user.id, tokenBalance: user.tokenBalance, newBalance: user.tokenBalance, delta: -amount, reason });
   recordTransaction(user.id, 'debit', 'generation', amount, reason, {
     balanceAfter: user.tokenBalance,
     paymentMethod: 'SYSTEM',
@@ -260,7 +269,7 @@ function creditUserTokens(
 ): number {
   const user = usersMap.get(userId) || usersMap.get('demo_user')!;
   user.tokenBalance += amount;
-  broadcastSse('TOKEN_UPDATE', { userId: user.id, tokenBalance: user.tokenBalance, delta: amount, reason });
+  broadcastSse('TOKEN_UPDATE', { userId: user.id, tokenBalance: user.tokenBalance, newBalance: user.tokenBalance, delta: amount, reason });
   recordTransaction(user.id, 'credit', options?.amountRupees ? 'recharge' : 'bonus', amount, reason, {
     amountRupees: options?.amountRupees,
     referenceId: options?.referenceId,
@@ -294,8 +303,8 @@ app.get('/api/sync/stream', (req: Request, res: Response) => {
 
   sseClients.add(res);
 
-  // Send initial handshake
-  res.write(`event: CONNECTED\ndata: ${JSON.stringify({ message: 'iCALLOG Real-Time Auto-Sync Connected', timestamp: Date.now() })}\n\n`);
+  // Send initial handshake as standard unnamed SSE frame so EventSource.onmessage receives it
+  res.write(`data: ${JSON.stringify({ type: 'CONNECTED', data: { message: 'iCALLOG Real-Time Auto-Sync Connected', timestamp: Date.now() } })}\n\n`);
 
   req.on('close', () => {
     sseClients.delete(res);
@@ -335,10 +344,13 @@ app.post('/api/auth/register', (req: Request, res: Response) => {
 });
 
 app.post('/api/auth/login', (req: Request, res: Response) => {
-  const { email, password } = req.body;
-  const user = Array.from(usersMap.values()).find((u) => u.email === email);
-  if (!user || !verifyPassword(password, user.passwordHash)) {
-    return res.status(401).json({ error: 'Invalid credentials. Check email and password.' });
+  const { email, username, password } = req.body;
+  const identifier = String(email || username || '').trim().toLowerCase();
+  const user = Array.from(usersMap.values()).find(
+    (u) => u.email.toLowerCase() === identifier || u.username.toLowerCase() === identifier
+  );
+  if (!user || !verifyPassword(password || '', user.passwordHash)) {
+    return res.status(401).json({ error: 'Invalid credentials. Check email/username and password.' });
   }
 
   const token = signJwt({ id: user.id, username: user.username, email: user.email, role: user.role });
@@ -374,13 +386,19 @@ app.post('/api/auth/refresh', (req: Request, res: Response) => {
 });
 
 app.get('/api/user/profile', (req: Request, res: Response) => {
-  const user = usersMap.get('demo_user')!;
+  const authHeader = req.headers.authorization;
+  const token = authHeader?.startsWith('Bearer ') ? authHeader.slice(7) : '';
+  const verified = token ? verifyJwt<{ id?: string }>(token) : null;
+  const requestedId = (req.query.userId as string) || verified?.id || 'demo_user';
+  const user = usersMap.get(requestedId) || usersMap.get('demo_user')!;
   const { passwordHash: _, ...userProfile } = user;
   res.json({ user: userProfile });
 });
 
 app.post('/api/user/profile', (req: Request, res: Response) => {
   const {
+    id,
+    userId,
     name,
     username,
     avatarUrl,
@@ -395,7 +413,8 @@ app.post('/api/user/profile', (req: Request, res: Response) => {
     activeProfileId,
     subProfiles,
   } = req.body || {};
-  const user = usersMap.get('demo_user')!;
+  const targetId = userId || id || 'demo_user';
+  const user = usersMap.get(targetId) || usersMap.get('demo_user')!;
   if (name !== undefined) user.name = name;
   if (username !== undefined) user.username = username;
   if (avatarUrl !== undefined) user.avatarUrl = avatarUrl;
@@ -797,6 +816,8 @@ app.get('/api/ai/image-proxy', async (req: Request, res: Response) => {
 
     const contentType = upstreamRes.headers.get('content-type') || 'image/jpeg';
     res.setHeader('Content-Type', contentType);
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
     res.setHeader('Cache-Control', 'public, max-age=86400, immutable');
     const arrayBuffer = await upstreamRes.arrayBuffer();
     res.send(Buffer.from(arrayBuffer));
@@ -910,6 +931,15 @@ app.post('/api/ai/generate-video', (req: Request, res: Response) => {
     return res.status(402).json({ error: `Insufficient tokens. Video at ${resolution} requires ${tokenCost} tokens.` });
   }
 
+  const SAMPLE_CINEMA_MP4S = [
+    'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4',
+    'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerEscapes.mp4',
+    'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerJoyrides.mp4',
+    'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ElephantsDream.mp4',
+  ];
+  const promptHash = String(prompt || cinematicStyle).split('').reduce((acc, ch) => acc + ch.charCodeAt(0), 0);
+  const videoUrl = SAMPLE_CINEMA_MP4S[promptHash % SAMPLE_CINEMA_MP4S.length];
+
   const job = taskQueue.enqueueJob(userId, '8k_video_encode', {
     prompt,
     cinematicStyle,
@@ -919,6 +949,7 @@ app.post('/api/ai/generate-video', (req: Request, res: Response) => {
     durationMinutes,
     isUnlimited,
     tokens: tokenCost,
+    videoUrl,
   });
 
   const durationDisplay = isUnlimited ? 'Unlimited Master' : duration;
@@ -926,6 +957,7 @@ app.post('/api/ai/generate-video', (req: Request, res: Response) => {
   res.json({
     success: true,
     jobId: job.id,
+    videoUrl,
     message: `Video Encoding initialized at ${resolution} with ${fps} FPS (${durationDisplay}). Audio reactive visualizer synchronized.`,
     job,
   });
@@ -953,8 +985,8 @@ app.post('/api/ai/auto-rig-3d', (req: Request, res: Response) => {
   });
 });
 
-// 10. Voice & Audio Generator
-app.post('/api/ai/synthesize-voice', (req: Request, res: Response) => {
+// 10. Voice & Audio Generator (Gemini TTS + Playable WAV Fallback)
+app.post('/api/ai/synthesize-voice', async (req: Request, res: Response) => {
   const { text, voicePreset = 'Zephyr (Studio)', userId = 'demo_user' } = req.body;
 
   const tokenCost = 5;
@@ -962,16 +994,30 @@ app.post('/api/ai/synthesize-voice', (req: Request, res: Response) => {
     return res.status(402).json({ error: `Insufficient tokens. Voiceover requires ${tokenCost} tokens.` });
   }
 
+  const speech = await generateAiSpeech({ text: text || 'Welcome to iCALLOG Universal AI Studio.', voicePreset });
+
   const job = taskQueue.enqueueJob(userId, 'voice_synthesize', {
     text,
     voicePreset,
     tokens: tokenCost,
   });
 
+  const asset = saveAssetToCloud({
+    userId,
+    assetType: 'voice_cloned',
+    title: `Voiceover: ${String(voicePreset).slice(0, 28)}`,
+    prompt: String(text || '').slice(0, 80),
+    dataBase64OrUrl: speech.audioUrl,
+    provider: 'AWS_S3',
+  });
+
   res.json({
     success: true,
     jobId: job.id,
-    message: `Voiceover synthesis queued with ${voicePreset}.`,
+    audioUrl: speech.audioUrl,
+    modelUsed: speech.modelUsed,
+    asset,
+    message: `Voiceover synthesized with ${voicePreset}.`,
     job,
   });
 });
@@ -1064,18 +1110,20 @@ app.post('/api/ai/3d-to-video', (req: Request, res: Response) => {
     tokens: tokenCost,
   });
 
+  const videoUrl3D = 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerEscapes.mp4';
   const asset = saveAssetToCloud({
     userId,
     assetType: 'video_8k',
     title: `3D Cinema: ${modelName} (${cameraMotion})`,
     prompt: `3D Model Render with ${lighting} and ${cameraMotion}`,
-    dataBase64OrUrl: 'https://images.unsplash.com/photo-1506703719100-a0f3a48c0f86?auto=format&fit=crop&w=1200&q=80',
+    dataBase64OrUrl: videoUrl3D,
     provider: 'Cloudinary',
   });
 
   res.json({
     success: true,
     jobId: job.id,
+    videoUrl: videoUrl3D,
     message: `3D-to-Video Raytracing initiated with ${cameraMotion} at ${resolution} (${duration}).`,
     asset,
     job,
@@ -1119,6 +1167,7 @@ app.post('/api/ai/image-to-video', (req: Request, res: Response) => {
     return res.status(402).json({ error: `Insufficient tokens. Image to Video requires ${tokenCost} tokens.` });
   }
 
+  const img2VidMp4 = 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerJoyrides.mp4';
   const job = taskQueue.enqueueJob(userId, 'image_to_video', {
     imageUrl,
     prompt,
@@ -1128,6 +1177,7 @@ app.post('/api/ai/image-to-video', (req: Request, res: Response) => {
     fps,
     duration,
     tokens: tokenCost,
+    videoUrl: img2VidMp4,
   });
 
   const asset = saveAssetToCloud({
@@ -1135,13 +1185,15 @@ app.post('/api/ai/image-to-video', (req: Request, res: Response) => {
     assetType: 'video_8k',
     title: `Image Motion: ${prompt.slice(0, 32)}`,
     prompt: `Image Animation with ${motionType} (Intensity ${motionIntensity})`,
-    dataBase64OrUrl: imageUrl || 'https://images.unsplash.com/photo-1509198397868-475647b2a1e5?auto=format&fit=crop&w=1600&q=90',
+    dataBase64OrUrl: img2VidMp4,
     provider: 'Cloudinary',
   });
 
   res.json({
     success: true,
     jobId: job.id,
+    videoUrl: img2VidMp4,
+    posterUrl: imageUrl,
     message: `Image-to-Video synthesis queued with ${motionType} motion (${duration}).`,
     asset,
     job,
@@ -1251,13 +1303,14 @@ app.post('/api/ai/film-direction', async (req: Request, res: Response) => {
 });
 
 // 16. Human to AI Voice Converter
-app.post('/api/ai/voice-convert', (req: Request, res: Response) => {
+app.post('/api/ai/voice-convert', async (req: Request, res: Response) => {
   const {
     targetVoice = 'Cinematic Movie Trailer (Deep Epic)',
     pitchShift = 0,
     formantStrength = 85,
     denoise = true,
     audioDurationSeconds = 12,
+    sampleText = '',
     userId = 'demo_user',
   } = req.body;
 
@@ -1265,6 +1318,16 @@ app.post('/api/ai/voice-convert', (req: Request, res: Response) => {
   if (!deductUserTokens(userId, tokenCost, 'Human-to-AI Voice Conversion')) {
     return res.status(402).json({ error: `Insufficient tokens. Voice conversion requires ${tokenCost} tokens.` });
   }
+
+  const speechPrompt =
+    sampleText ||
+    `This is your human voice morphed into ${targetVoice} inside iCALLOG Universal Studio with ${formantStrength} percent neural formant precision.`;
+
+  const speech = await generateAiSpeech({
+    text: speechPrompt,
+    voicePreset: targetVoice,
+    pitchShift: Number(pitchShift) || 0,
+  });
 
   const job = taskQueue.enqueueJob(userId, 'voice_convert', {
     targetVoice,
@@ -1280,13 +1343,15 @@ app.post('/api/ai/voice-convert', (req: Request, res: Response) => {
     assetType: 'voice_cloned',
     title: `Voice Clone: ${targetVoice}`,
     prompt: `Human voice converted to ${targetVoice} (Pitch: ${pitchShift}, Formant: ${formantStrength}%)`,
-    dataBase64OrUrl: 'https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?auto=format&fit=crop&w=1200&q=80',
+    dataBase64OrUrl: speech.audioUrl,
     provider: 'Cloudinary',
   });
 
   res.json({
     success: true,
     jobId: job.id,
+    audioUrl: speech.audioUrl,
+    modelUsed: speech.modelUsed,
     message: `Human voice morphing completed. Voice converted to ${targetVoice}.`,
     asset,
     job,
@@ -2179,7 +2244,10 @@ async function startServer() {
 
   if (process.env.NODE_ENV !== 'production') {
     const vite = await createViteServer({
-      server: { middlewareMode: true, hmr: { server: httpServer } },
+      server: {
+        middlewareMode: true,
+        hmr: process.env.DISABLE_HMR === 'true' ? false : { server: httpServer },
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);

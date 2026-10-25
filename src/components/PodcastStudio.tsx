@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { UserProfile, ActiveTab } from '../types.ts';
 import { safeDownloadMedia, generateSyntheticWavBlob } from '../lib/downloadHelper.ts';
+import { sendChatMessage, triggerVoiceSynth } from '../lib/api.ts';
 
 interface PodcastStudioProps {
   user: UserProfile;
@@ -55,33 +56,55 @@ export const PodcastStudio: React.FC<PodcastStudioProps> = ({
     },
   ]);
 
-  // Generate AI Podcast Dialogue
-  const handleGeneratePodcastScript = () => {
+  // Generate AI Podcast Dialogue via Gemini AI
+  const handleGeneratePodcastScript = async () => {
     if (!podcastTopic.trim()) return;
     setIsGenerating(true);
 
-    setTimeout(() => {
-      setDialogueScript([
-        {
-          speaker: 'Host Alex',
-          line: `Welcome to FutureCast! Our special focus today is: "${podcastTopic}". Let's dive right into the core mechanics.`,
-        },
-        {
-          speaker: 'Co-Host Maya',
-          line: `That is an incredible topic. Creators around the globe are realizing that modern AI suites like iCALLOG allow instant execution of complex 3D worlds, games, and neural stories.`,
-        },
-        {
-          speaker: 'Host Alex',
-          line: `And the best part? Everything is exportable as standalone formats, guaranteed to work offline and endure for generations.`,
-        },
-        {
-          speaker: 'Co-Host Maya',
-          line: `Let's keep pushing the boundaries of imagination. Back to you, creators!`,
-        },
-      ]);
-      setIsGenerating(false);
-      onNotify('🎙️ Podcast Script Generated!', '2-speaker dialogue scripted and ready for broadcast.', 'success');
-    }, 1000);
+    try {
+      const prompt = `Write an engaging, natural 4-turn podcast conversation between "Host Alex" and "Co-Host Maya" about: "${podcastTopic}". Format each turn on its own line starting with either "Host Alex:" or "Co-Host Maya:". Do not add markdown code blocks.`;
+      const res = await sendChatMessage(prompt, user?.id || 'podcast_studio');
+      if (res?.reply) {
+        const parsedLines: PodcastDialogue[] = [];
+        for (const rawLine of res.reply.split('\n')) {
+          const trimmed = rawLine.replace(/^\*+|\*+$/g, '').trim();
+          if (trimmed.toLowerCase().startsWith('host alex:')) {
+            parsedLines.push({ speaker: 'Host Alex', line: trimmed.slice(10).trim() });
+          } else if (trimmed.toLowerCase().startsWith('co-host maya:')) {
+            parsedLines.push({ speaker: 'Co-Host Maya', line: trimmed.slice(13).trim() });
+          }
+        }
+        if (parsedLines.length >= 2) {
+          setDialogueScript(parsedLines);
+          setIsGenerating(false);
+          onNotify('🎙️ Podcast Script Generated!', '2-speaker AI dialogue scripted and ready for broadcast.', 'success');
+          return;
+        }
+      }
+    } catch {
+      // fallback below
+    }
+
+    setDialogueScript([
+      {
+        speaker: 'Host Alex',
+        line: `Welcome to FutureCast! Our special focus today is: "${podcastTopic}". Let's dive right into the core mechanics.`,
+      },
+      {
+        speaker: 'Co-Host Maya',
+        line: `That is an incredible topic. Creators around the globe are realizing that modern AI suites like iCALLOG allow instant execution of complex 3D worlds, games, and neural stories.`,
+      },
+      {
+        speaker: 'Host Alex',
+        line: `And the best part? Everything is exportable as standalone formats, guaranteed to work offline and endure for generations.`,
+      },
+      {
+        speaker: 'Co-Host Maya',
+        line: `Let's keep pushing the boundaries of imagination. Back to you, creators!`,
+      },
+    ]);
+    setIsGenerating(false);
+    onNotify('🎙️ Podcast Script Generated!', '2-speaker dialogue scripted and ready for broadcast.', 'success');
   };
 
   // Play Speech Synthesis
@@ -127,8 +150,20 @@ export const PodcastStudio: React.FC<PodcastStudioProps> = ({
     setActiveSpeaker(null);
   };
 
-  // Export Podcast Audio (.wav)
-  const handleExportPodcastWav = () => {
+  // Export Podcast Audio (.wav) using Neural TTS
+  const handleExportPodcastWav = async () => {
+    const combinedScript = dialogueScript.map((d) => `${d.speaker}: ${d.line}`).join(' ');
+    try {
+      const synth = await triggerVoiceSynth(combinedScript, 'Zephyr (Podcast Broadcast)');
+      if (synth?.audioUrl) {
+        await safeDownloadMedia(synth.audioUrl, `podcast_broadcast_${Date.now()}.wav`, {
+          type: 'audio',
+          mimeType: 'audio/wav',
+          onNotify,
+        });
+        return;
+      }
+    } catch {}
     const wavBlob = generateSyntheticWavBlob('FutureCast_Podcast', 10, 120);
     safeDownloadMedia(wavBlob, `podcast_broadcast_${Date.now()}.wav`, {
       type: 'audio',

@@ -503,98 +503,113 @@ export const ImageStudio: React.FC<ImageStudioProps> = ({
     }
   };
 
+  // Helper: Load image with automatic CORS proxy fallback so canvas getImageData/toDataURL never taints
+  const loadCanvasSafeImage = (
+    src: string,
+    onLoaded: (img: HTMLImageElement) => void,
+    onError?: () => void
+  ) => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    let retriedProxy = false;
+    img.onload = () => onLoaded(img);
+    img.onerror = () => {
+      if (!retriedProxy && (src.startsWith('http://') || src.startsWith('https://'))) {
+        retriedProxy = true;
+        img.src = `/api/ai/image-proxy?url=${encodeURIComponent(src)}`;
+      } else {
+        onError?.();
+      }
+    };
+    img.src = src;
+  };
+
   // Execute Background Removal with Multi-Corner Chroma & Luminance Keying
   const executeBgRemoval = () => {
     setIsRemovingBg(true);
     const canvas = bgCanvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-
-    const img = new Image();
-    img.crossOrigin = 'anonymous';
-    img.src = bgInputImage;
-    img.onload = () => {
-      canvas.width = img.width;
-      canvas.height = img.height;
-      ctx.drawImage(img, 0, 0);
-
-      const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
-      const data = imgData.data;
-      const w = canvas.width;
-      const h = canvas.height;
-
-      // Sample 4 corners to find common background color
-      const corners = [
-        0, // top-left
-        (w - 1) * 4, // top-right
-        ((h - 1) * w) * 4, // bottom-left
-        ((h - 1) * w + w - 1) * 4 // bottom-right
-      ];
-      
-      let sumR = 0, sumG = 0, sumB = 0;
-      corners.forEach(idx => {
-        sumR += data[idx];
-        sumG += data[idx + 1];
-        sumB += data[idx + 2];
-      });
-      const bgR = sumR / 4;
-      const bgG = sumG / 4;
-      const bgB = sumB / 4;
-
-      const tolerance = bgTolerance;
-      const feather = 30;
-
-      for (let i = 0; i < data.length; i += 4) {
-        const r = data[i];
-        const g = data[i + 1];
-        const b = data[i + 2];
-        const dist = Math.sqrt((r - bgR) ** 2 + (g - bgG) ** 2 + (b - bgB) ** 2);
-        if (dist < tolerance) {
-          data[i + 3] = 0; // Transparent
-        } else if (dist < tolerance + feather) {
-          const alphaFactor = (dist - tolerance) / feather;
-          data[i + 3] = Math.floor(alphaFactor * 255);
-        }
-      }
-
-      ctx.putImageData(imgData, 0, 0);
+    if (!canvas) {
       setIsRemovingBg(false);
-      onNotify('Background Removed', 'Precision AI Chroma-Key transparent cutout ready!', 'success');
-    };
+      return;
+    }
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      setIsRemovingBg(false);
+      return;
+    }
+
+    loadCanvasSafeImage(
+      bgInputImage,
+      (img) => {
+        canvas.width = img.width;
+        canvas.height = img.height;
+        ctx.drawImage(img, 0, 0);
+
+        const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+        const data = imgData.data;
+        const w = canvas.width;
+        const h = canvas.height;
+
+        const corners = [
+          0,
+          (w - 1) * 4,
+          (h - 1) * w * 4,
+          ((h - 1) * w + w - 1) * 4,
+        ];
+
+        let sumR = 0,
+          sumG = 0,
+          sumB = 0;
+        corners.forEach((idx) => {
+          sumR += data[idx];
+          sumG += data[idx + 1];
+          sumB += data[idx + 2];
+        });
+        const bgR = sumR / 4;
+        const bgG = sumG / 4;
+        const bgB = sumB / 4;
+
+        const tolerance = bgTolerance;
+        const feather = 30;
+
+        for (let i = 0; i < data.length; i += 4) {
+          const r = data[i];
+          const g = data[i + 1];
+          const b = data[i + 2];
+          const dist = Math.sqrt((r - bgR) ** 2 + (g - bgG) ** 2 + (b - bgB) ** 2);
+          if (dist < tolerance) {
+            data[i + 3] = 0;
+          } else if (dist < tolerance + feather) {
+            const alphaFactor = (dist - tolerance) / feather;
+            data[i + 3] = Math.floor(alphaFactor * 255);
+          }
+        }
+
+        ctx.putImageData(imgData, 0, 0);
+        setIsRemovingBg(false);
+        onNotify('Background Removed', 'Precision AI Chroma-Key transparent cutout ready!', 'success');
+      },
+      () => {
+        setIsRemovingBg(false);
+        onNotify('Image Load Notice', 'Please upload a local image or select another preset.', 'warning');
+      }
+    );
   };
 
-  // Magic Eraser Canvas Handlers
+  // Magic Eraser Canvas Handlers (Desktop Mouse + Mobile Touch)
   const initMagicEraserCanvas = () => {
     const canvas = magicEraserCanvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
-    const img = new Image();
-    img.crossOrigin = 'anonymous';
-    img.src = eraserInputImage;
-    img.onload = () => {
+    loadCanvasSafeImage(eraserInputImage, (img) => {
       canvas.width = img.width;
       canvas.height = img.height;
       ctx.drawImage(img, 0, 0);
-    };
+    });
   };
 
-  const handleEraserMouseDown = (e: React.MouseEvent<HTMLCanvasElement>) => {
-    setIsDrawingEraser(true);
-    eraseAtEvent(e);
-  };
-
-  const handleEraserMouseMove = (e: React.MouseEvent<HTMLCanvasElement>) => {
-    if (!isDrawingEraser) return;
-    eraseAtEvent(e);
-  };
-
-  const handleEraserMouseUp = () => {
-    setIsDrawingEraser(false);
-  };
-
-  const eraseAtEvent = (e: React.MouseEvent<HTMLCanvasElement>) => {
+  const eraseAtClientCoords = (clientX: number, clientY: number) => {
     const canvas = magicEraserCanvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
@@ -602,8 +617,8 @@ export const ImageStudio: React.FC<ImageStudioProps> = ({
     const rect = canvas.getBoundingClientRect();
     const scaleX = canvas.width / rect.width;
     const scaleY = canvas.height / rect.height;
-    const x = (e.clientX - rect.left) * scaleX;
-    const y = (e.clientY - rect.top) * scaleY;
+    const x = (clientX - rect.left) * scaleX;
+    const y = (clientY - rect.top) * scaleY;
 
     ctx.save();
     ctx.globalCompositeOperation = 'destination-out';
@@ -613,6 +628,32 @@ export const ImageStudio: React.FC<ImageStudioProps> = ({
     ctx.restore();
   };
 
+  const handleEraserMouseDown = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    setIsDrawingEraser(true);
+    eraseAtClientCoords(e.clientX, e.clientY);
+  };
+
+  const handleEraserMouseMove = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    if (!isDrawingEraser) return;
+    eraseAtClientCoords(e.clientX, e.clientY);
+  };
+
+  const handleEraserMouseUp = () => {
+    setIsDrawingEraser(false);
+  };
+
+  const handleEraserTouchStart = (e: React.TouchEvent<HTMLCanvasElement>) => {
+    if (e.touches.length > 0) {
+      setIsDrawingEraser(true);
+      eraseAtClientCoords(e.touches[0].clientX, e.touches[0].clientY);
+    }
+  };
+
+  const handleEraserTouchMove = (e: React.TouchEvent<HTMLCanvasElement>) => {
+    if (!isDrawingEraser || e.touches.length === 0) return;
+    eraseAtClientCoords(e.touches[0].clientX, e.touches[0].clientY);
+  };
+
   // Execute Noise Cleaner Filter
   const executeNoiseClean = () => {
     const canvas = noiseCanvasRef.current;
@@ -620,10 +661,7 @@ export const ImageStudio: React.FC<ImageStudioProps> = ({
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    const img = new Image();
-    img.crossOrigin = 'anonymous';
-    img.src = noiseInputImage;
-    img.onload = () => {
+    loadCanvasSafeImage(noiseInputImage, (img) => {
       canvas.width = img.width;
       canvas.height = img.height;
       ctx.drawImage(img, 0, 0);
@@ -631,7 +669,6 @@ export const ImageStudio: React.FC<ImageStudioProps> = ({
       const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
       const data = imgData.data;
 
-      // High-pass sharpening + bilateral smoothing simulation
       for (let i = 0; i < data.length; i += 4) {
         data[i] = Math.min(255, Math.max(0, data[i] * 1.05 - 5));
         data[i + 1] = Math.min(255, Math.max(0, data[i + 1] * 1.05 - 5));
@@ -641,7 +678,7 @@ export const ImageStudio: React.FC<ImageStudioProps> = ({
       ctx.putImageData(imgData, 0, 0);
       setIsCleaned(true);
       onNotify('Noise Cleaned', 'Adaptive bilateral noise reduction applied.', 'success');
-    };
+    });
   };
 
   // Render Meme with Canvas
@@ -651,10 +688,7 @@ export const ImageStudio: React.FC<ImageStudioProps> = ({
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    const img = new Image();
-    img.crossOrigin = 'anonymous';
-    img.src = generatedImage;
-    img.onload = () => {
+    loadCanvasSafeImage(generatedImage, (img) => {
       canvas.width = 800;
       canvas.height = 600;
       ctx.drawImage(img, 0, 0, 800, 600);
@@ -665,18 +699,16 @@ export const ImageStudio: React.FC<ImageStudioProps> = ({
       ctx.textAlign = 'center';
       ctx.font = `900 ${memeFontSize}px 'Impact', sans-serif`;
 
-      // Top Text
       if (memeTopText) {
         ctx.strokeText(memeTopText.toUpperCase(), 400, memeFontSize + 25);
         ctx.fillText(memeTopText.toUpperCase(), 400, memeFontSize + 25);
       }
 
-      // Bottom Text
       if (memeBottomText) {
         ctx.strokeText(memeBottomText.toUpperCase(), 400, 600 - 30);
         ctx.fillText(memeBottomText.toUpperCase(), 400, 600 - 30);
       }
-    };
+    });
   };
 
   React.useEffect(() => {
@@ -1773,14 +1805,18 @@ export const ImageStudio: React.FC<ImageStudioProps> = ({
             </div>
 
             <div className="space-y-2">
-              <span className="text-xs font-semibold text-purple-400">Interactive Magic Eraser Canvas (Brush Over Unwanted Objects)</span>
+              <span className="text-xs font-semibold text-purple-400">Interactive Magic Eraser Canvas (Brush or Finger-Swipe Over Unwanted Objects)</span>
               <div className="h-[380px] rounded-2xl overflow-hidden border border-slate-800 bg-slate-950 flex items-center justify-center relative cursor-crosshair">
                 <canvas
                   ref={magicEraserCanvasRef}
                   onMouseDown={handleEraserMouseDown}
                   onMouseMove={handleEraserMouseMove}
                   onMouseUp={handleEraserMouseUp}
-                  className="max-h-full object-contain"
+                  onMouseLeave={handleEraserMouseUp}
+                  onTouchStart={handleEraserTouchStart}
+                  onTouchMove={handleEraserTouchMove}
+                  onTouchEnd={handleEraserMouseUp}
+                  className="max-h-full object-contain touch-none"
                 />
               </div>
             </div>

@@ -351,19 +351,24 @@ export default function App() {
 
     const unsubscribe = initSSEConnection((event) => {
       if (event.type === 'TOKEN_UPDATE' || event.type === 'PAYMENT_CONFIRMED') {
-        const payload = event.data as { newBalance?: number; tokensAdded?: number };
-        if (payload.newBalance !== undefined) {
-          setUser((prev) => ({ ...prev, tokenBalance: payload.newBalance! }));
+        const payload = event.data as { newBalance?: number; tokenBalance?: number; tokensAdded?: number };
+        const updatedBal = payload.newBalance ?? payload.tokenBalance;
+        if (updatedBal !== undefined) {
+          setUser((prev) => ({ ...prev, tokenBalance: updatedBal }));
         }
-        notify(
-          'Balance Synced via SSE',
-          `Live token balance updated to ${payload.newBalance?.toLocaleString() ?? 'active state'}.`,
-          'success'
-        );
+        if (event.type === 'PAYMENT_CONFIRMED') {
+          notify(
+            'Balance Synced via SSE',
+            `Live token balance updated to ${updatedBal?.toLocaleString() ?? 'active state'}.`,
+            'success'
+          );
+        }
       } else if (event.type === 'TASK_UPDATE') {
-        const task = event.data as { type: string; status: string; title: string };
-        if (task.status === 'completed') {
-          notify('Queue Job Completed', `${task.title} has completed in background!`, 'success');
+        const raw = event.data as { job?: { type?: string; status?: string }; type?: string; status?: string; title?: string };
+        const status = raw.job?.status || raw.status;
+        const label = raw.title || raw.job?.type || raw.type || 'Studio Render';
+        if (status === 'completed') {
+          notify('Queue Job Completed', `${label} has completed in background!`, 'success');
         }
       }
     });

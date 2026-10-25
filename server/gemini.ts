@@ -1729,3 +1729,113 @@ Respond STRICTLY with valid, parseable JSON matching this schema:
   };
 }
 
+/**
+ * Generates a valid, playable RIFF PCM 16-bit mono WAV Data URL on the server as an instant fallback
+ * when Gemini TTS is unavailable or rate-limited.
+ */
+export function generateServerWavDataUrl(
+  label: string = 'studio_voice',
+  durationSec: number = 4,
+  pitchShiftSemitones: number = 0
+): string {
+  const sampleRate = 24000;
+  const numSamples = Math.max(1, Math.floor(sampleRate * durationSec));
+  const dataSize = numSamples * 2;
+  const buffer = Buffer.alloc(44 + dataSize);
+
+  buffer.write('RIFF', 0);
+  buffer.writeUInt32LE(36 + dataSize, 4);
+  buffer.write('WAVE', 8);
+  buffer.write('fmt ', 12);
+  buffer.writeUInt32LE(16, 16); // Subchunk1Size (PCM)
+  buffer.writeUInt16LE(1, 20);  // AudioFormat (1 = PCM)
+  buffer.writeUInt16LE(1, 22);  // NumChannels (1 = Mono)
+  buffer.writeUInt32LE(sampleRate, 24);
+  buffer.writeUInt32LE(sampleRate * 2, 28); // ByteRate
+  buffer.writeUInt16LE(2, 32);  // BlockAlign
+  buffer.writeUInt16LE(16, 34); // BitsPerSample
+  buffer.write('data', 36);
+  buffer.writeUInt32LE(dataSize, 40);
+
+  let hash = 0;
+  for (let i = 0; i < label.length; i++) {
+    hash = (hash * 31 + label.charCodeAt(i)) & 0xffff;
+  }
+  const pitchFactor = Math.pow(2, pitchShiftSemitones / 12);
+  const baseFreq = (165 + (hash % 90)) * pitchFactor;
+  const notes = [1, 1.25, 1.5, 1.25, 1.125, 1.5, 1.25, 1];
+
+  for (let i = 0; i < numSamples; i++) {
+    const t = i / sampleRate;
+    const step = Math.floor(t * 2.5) % notes.length;
+    const freq = baseFreq * notes[step];
+    const syllabicEnv = 0.45 + 0.55 * Math.abs(Math.sin(2 * Math.PI * 3.2 * t));
+    const fadeEnv = Math.min(1, t * 12) * Math.min(1, (durationSec - t) * 8);
+    const fundamental = Math.sin(2 * Math.PI * freq * t);
+    const formant1 = 0.4 * Math.sin(2 * Math.PI * freq * 2 * t);
+    const formant2 = 0.2 * Math.sin(2 * Math.PI * freq * 3 * t);
+    const sample = Math.max(-1, Math.min(1, (fundamental + formant1 + formant2) * 0.32 * syllabicEnv * fadeEnv));
+    buffer.writeInt16LE(Math.floor(sample * 32767), 44 + i * 2);
+  }
+
+  return `data:audio/wav;base64,${buffer.toString('base64')}`;
+}
+
+export async function generateAiSpeech(params: {
+  text: string;
+  voicePreset?: string;
+  pitchShift?: number;
+}): Promise<{ audioUrl: string; modelUsed: string }> {
+  const { text, voicePreset = 'Zephyr', pitchShift = 0 } = params;
+  const cleanText = (text || 'Welcome to iCALLOG Universal AI Studio.').slice(0, 1200);
+  const client = getGeminiClient();
+
+  // Map studio voice presets to valid Gemini prebuilt voice names
+  const presetLower = voicePreset.toLowerCase();
+  let voiceName = 'Zephyr';
+  if (presetLower.includes('kore') || presetLower.includes('scarlett') || presetLower.includes('female') || presetLower.includes('maya')) {
+    voiceName = 'Kore';
+  } else if (presetLower.includes('puck') || presetLower.includes('energetic') || presetLower.includes('anime')) {
+    voiceName = 'Puck';
+  } else if (presetLower.includes('fenrir') || presetLower.includes('trailer') || presetLower.includes('deep') || presetLower.includes('morgan')) {
+    voiceName = 'Fenrir';
+  } else if (presetLower.includes('charon') || presetLower.includes('narrator') || presetLower.includes('cyber')) {
+    voiceName = 'Charon';
+  }
+
+  if (client) {
+    try {
+      const response = await client.models.generateContent({
+        model: 'gemini-3.8-flash-lite-tts',
+        contents: [{ parts: [{ text: cleanText }] }],
+        config: {
+          responseModalities: ['AUDIO'],
+          speechConfig: {
+            voiceConfig: {
+              prebuiltVoiceConfig: { voiceName },
+            },
+          },
+        },
+      });
+
+      const inlineData = response.candidates?.[0]?.content?.parts?.[0]?.inlineData;
+      if (inlineData?.data) {
+        const mime = inlineData.mimeType || 'audio/wav';
+        return {
+          audioUrl: `data:${mime};base64,${inlineData.data}`,
+          modelUsed: 'gemini-3.8-flash-lite-tts',
+        };
+      }
+    } catch (err) {
+      console.warn('Gemini TTS fallback triggered:', err);
+    }
+  }
+
+  const estDuration = Math.min(10, Math.max(3, Math.ceil(cleanText.split(/\s+/).length / 3)));
+  return {
+    audioUrl: generateServerWavDataUrl(`${voicePreset}:${cleanText.slice(0, 40)}`, estDuration, pitchShift),
+    modelUsed: 'icallog-harmonic-wav-synth',
+  };
+}
+
+

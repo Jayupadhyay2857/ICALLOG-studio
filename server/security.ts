@@ -85,7 +85,7 @@ export function verifyJwt<T = Record<string, unknown>>(token: string): T | null 
  */
 const rateLimitMap = new Map<string, { count: number; resetTime: number }>();
 
-export function checkRateLimit(ip: string, maxRequests = 120, windowMs = 60000): boolean {
+export function checkRateLimit(ip: string, maxRequests = 1500, windowMs = 60000): boolean {
   const now = Date.now();
   const entry = rateLimitMap.get(ip);
   if (!entry || now > entry.resetTime) {

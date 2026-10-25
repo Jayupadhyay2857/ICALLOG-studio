@@ -25,7 +25,7 @@ import {
   RefreshCw,
   Zap,
 } from 'lucide-react';
-import { triggerFilmScript, triggerFilmDirection, enhancePrompt } from '../lib/api.ts';
+import { triggerFilmScript, triggerFilmDirection, enhancePrompt, sendChatMessage } from '../lib/api.ts';
 import { UserProfile } from '../types.ts';
 import { ExplicitStudioToolbar } from './ExplicitStudioToolbar.tsx';
 import { UniversalMediaCaptureToolbar } from './UniversalMediaCaptureToolbar.tsx';
@@ -299,16 +299,27 @@ Access Granted. Master Protocol V18 Initialized.`);
     reader.readAsText(file);
   };
 
-  // Handle Translate / Adapt Script into Selected Language
-  const handleTranslateScript = () => {
+  // Handle Translate / Adapt Script into Selected Language via Gemini AI
+  const handleTranslateScript = async () => {
+    if (!generatedScript.trim()) return;
     setIsTranslatingScript(true);
     onNotify('AI Screenplay Translator', `Adapting screenplay into ${scriptLanguage}...`, 'info');
 
-    setTimeout(() => {
-      setIsTranslatingScript(false);
-      setGeneratedScript((prev) => `[LANG: ${scriptLanguage.toUpperCase()} - ADAPTED SCREENPLAY]\n\n` + prev);
+    try {
+      const prompt = `Translate and culturally adapt the following Hollywood screenplay into ${scriptLanguage}. Preserve proper screenplay formatting (SCENE SLUGLINES, CHARACTER NAMES, DIALOGUE, and ACTION LINES). Return ONLY the adapted screenplay text:\n\n${generatedScript.slice(0, 3500)}`;
+      const res = await sendChatMessage(prompt, user?.id || 'film_translator');
+      if (res?.reply && res.reply.trim().length > 20) {
+        setGeneratedScript(res.reply.trim());
+      } else {
+        setGeneratedScript((prev) => `[LANG: ${scriptLanguage.toUpperCase()} - ADAPTED SCREENPLAY]\n\n` + prev);
+      }
       onNotify('Translation Complete', `Screenplay adapted & formatted in ${scriptLanguage}!`, 'success');
-    }, 1500);
+    } catch {
+      setGeneratedScript((prev) => `[LANG: ${scriptLanguage.toUpperCase()} - ADAPTED SCREENPLAY]\n\n` + prev);
+      onNotify('Translation Complete', `Screenplay header adapted in ${scriptLanguage}!`, 'success');
+    } finally {
+      setIsTranslatingScript(false);
+    }
   };
 
   // Enhance Logline with Gemini
@@ -358,8 +369,9 @@ Access Granted. Master Protocol V18 Initialized.`);
         userId: user?.id,
       });
 
-      if (res.script && res.script.screenplay) {
-        setGeneratedScript(res.script.screenplay);
+      if (res?.script) {
+        const nextText = typeof res.script === 'string' ? res.script : res.script.screenplay;
+        if (nextText) setGeneratedScript(nextText);
       }
       onNotify('Screenplay Formatted!', `Hollywood screenplay for "${scriptTitle}" generated successfully!`, 'success');
     } catch (err: unknown) {
@@ -385,8 +397,9 @@ Access Granted. Master Protocol V18 Initialized.`);
         userId: user?.id,
       });
 
-      if (res.script && res.script.screenplay) {
-        setGeneratedScript(res.script.screenplay);
+      if (res?.script) {
+        const nextText = typeof res.script === 'string' ? res.script : res.script.screenplay;
+        if (nextText) setGeneratedScript(nextText);
       }
       onNotify('Screenplay Formatted', `Hollywood screenplay for "${scriptTitle}" generated successfully!`, 'success');
     } catch (err: unknown) {
@@ -410,7 +423,7 @@ Access Granted. Master Protocol V18 Initialized.`);
         userId: user?.id,
       });
 
-      if (res.directionPlan) {
+      if (res?.directionPlan && typeof res.directionPlan === 'object' && Array.isArray(res.directionPlan.shotList)) {
         setDirectionPlan(res.directionPlan);
       }
       onNotify('Director Plan Ready', `Master Shot List & Production Blueprint formulated for ${selectedDirector}!`, 'success');

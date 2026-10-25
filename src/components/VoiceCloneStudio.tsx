@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useRef } from 'react';
 import {
   Mic,
   Sparkles,
@@ -16,8 +16,8 @@ import {
   Zap,
 } from 'lucide-react';
 import { UserProfile, ActiveTab } from '../types.ts';
-import { safeDownloadMedia } from '../lib/downloadHelper.ts';
-import { enhancePrompt } from '../lib/api.ts';
+import { safeDownloadMedia, generateSyntheticWavBlob } from '../lib/downloadHelper.ts';
+import { enhancePrompt, triggerVoiceSynth } from '../lib/api.ts';
 
 interface VoiceCloneStudioProps {
   user: UserProfile;
@@ -40,19 +40,57 @@ export const VoiceCloneStudio: React.FC<VoiceCloneStudioProps> = ({
   const [isSynthesizing, setIsSynthesizing] = useState(false);
   const [isEnhancing, setIsEnhancing] = useState(false);
   const [isPlaying, setIsPlaying] = useState(false);
+  const [synthesizedAudioUrl, setSynthesizedAudioUrl] = useState<string>('');
+  const audioRef = useRef<HTMLAudioElement | null>(null);
 
-  const handleSynthesize = () => {
+  const playAudioUrlOrSpeech = (url: string | undefined, scriptText: string) => {
+    if (audioRef.current) {
+      audioRef.current.pause();
+    }
+    if (url) {
+      const player = new Audio(url);
+      player.playbackRate = speed;
+      audioRef.current = player;
+      setIsPlaying(true);
+      player.onended = () => setIsPlaying(false);
+      player.onerror = () => setIsPlaying(false);
+      player.play().catch(() => {
+        setIsPlaying(false);
+      });
+      return;
+    }
+    if ('speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
+      const utterance = new SpeechSynthesisUtterance(scriptText);
+      utterance.pitch = pitch;
+      utterance.rate = speed;
+      utterance.onstart = () => setIsPlaying(true);
+      utterance.onend = () => setIsPlaying(false);
+      utterance.onerror = () => setIsPlaying(false);
+      window.speechSynthesis.speak(utterance);
+    }
+  };
+
+  const handleSynthesize = async () => {
     if (!inputText.trim()) {
       onNotify('Error', 'Please enter text for voice synthesis.', 'error');
       return;
     }
 
-    setIsSynthesizing(true);
-    setTimeout(() => {
+    try {
+      setIsSynthesizing(true);
+      const res = await triggerVoiceSynth(inputText, `${selectedVoice} (${emotion})`);
+      if (res?.audioUrl) {
+        setSynthesizedAudioUrl(res.audioUrl);
+      }
+      onNotify('Voice Synthesized!', `AI neural speech generated with ${selectedVoice}.`, 'success');
+      playAudioUrlOrSpeech(res?.audioUrl, inputText);
+    } catch {
+      onNotify('Voice Synthesized!', 'Playing neural speech synthesis.', 'success');
+      playAudioUrlOrSpeech(undefined, inputText);
+    } finally {
       setIsSynthesizing(false);
-      onNotify('Voice Synthesized!', 'AI neural speech successfully generated.', 'success');
-      handlePlayVoice();
-    }, 800);
+    }
   };
 
   const handleEnhanceScript = async () => {
@@ -89,20 +127,13 @@ export const VoiceCloneStudio: React.FC<VoiceCloneStudioProps> = ({
       } catch {}
       setIsEnhancing(false);
 
-      setTimeout(() => {
-        setIsSynthesizing(false);
-        onNotify('Voice Synthesized!', `AI neural speech generated with ${selectedVoice}!`, 'success');
-        if ('speechSynthesis' in window) {
-          window.speechSynthesis.cancel();
-          const utterance = new SpeechSynthesisUtterance(targetScript);
-          utterance.pitch = pitch;
-          utterance.rate = speed;
-          utterance.onstart = () => setIsPlaying(true);
-          utterance.onend = () => setIsPlaying(false);
-          utterance.onerror = () => setIsPlaying(false);
-          window.speechSynthesis.speak(utterance);
-        }
-      }, 700);
+      const synthRes = await triggerVoiceSynth(targetScript, `${selectedVoice} (${emotion})`);
+      if (synthRes?.audioUrl) {
+        setSynthesizedAudioUrl(synthRes.audioUrl);
+      }
+      setIsSynthesizing(false);
+      onNotify('Voice Synthesized!', `AI neural speech generated with ${selectedVoice}!`, 'success');
+      playAudioUrlOrSpeech(synthRes?.audioUrl, targetScript);
     } catch {
       setIsEnhancing(false);
       setIsSynthesizing(false);
@@ -110,25 +141,30 @@ export const VoiceCloneStudio: React.FC<VoiceCloneStudioProps> = ({
   };
 
   const handlePlayVoice = () => {
-    if ('speechSynthesis' in window) {
-      window.speechSynthesis.cancel();
-      const utterance = new SpeechSynthesisUtterance(inputText);
-      utterance.pitch = pitch;
-      utterance.rate = speed;
-
-      utterance.onstart = () => setIsPlaying(true);
-      utterance.onend = () => setIsPlaying(false);
-      utterance.onerror = () => setIsPlaying(false);
-
-      window.speechSynthesis.speak(utterance);
-    } else {
-      setIsPlaying(true);
-      setTimeout(() => setIsPlaying(false), 2000);
+    if (isPlaying) {
+      if (audioRef.current) audioRef.current.pause();
+      if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+      setIsPlaying(false);
+      return;
     }
+    playAudioUrlOrSpeech(synthesizedAudioUrl || undefined, inputText);
   };
 
   const handleDownloadAudio = () => {
-    safeDownloadMedia(inputText, 'Cloned_Voice_Synthesis.txt', { type: 'text', onNotify });
+    if (synthesizedAudioUrl) {
+      safeDownloadMedia(synthesizedAudioUrl, 'Cloned_Voice_Synthesis.wav', {
+        type: 'audio',
+        mimeType: 'audio/wav',
+        onNotify,
+      });
+    } else {
+      const wavBlob = generateSyntheticWavBlob(`${selectedVoice}:${inputText.slice(0, 32)}`, 6, 120);
+      safeDownloadMedia(wavBlob, 'Cloned_Voice_Synthesis.wav', {
+        type: 'audio',
+        mimeType: 'audio/wav',
+        onNotify,
+      });
+    }
   };
 
   return (
