@@ -38,6 +38,7 @@ import { DrumMachineDevice } from './DrumMachineDevice.tsx';
 import { StudioFXRackDevice } from './StudioFXRackDevice.tsx';
 import { DJTurntableDevice } from './DJTurntableDevice.tsx';
 import { UniversalMediaCaptureToolbar } from './UniversalMediaCaptureToolbar.tsx';
+import { InlineGenreDescriptionBox } from './GenreDescriptionModal.tsx';
 import { safeDownloadMedia, generateSyntheticWavBlob } from '../lib/downloadHelper.ts';
 
 interface SongMusicStudioProps {
@@ -126,6 +127,29 @@ export const SongMusicStudio: React.FC<SongMusicStudioProps> = ({
   // AI Lyrics Generator State
   const [lyricTopic, setLyricTopic] = useState<string>('Romantic Bollywood Love Story under stars');
   const [isGeneratingLyrics, setIsGeneratingLyrics] = useState<boolean>(false);
+
+  // Sync with Universal All-Studio Prompt Bar & Latest Releases Radar
+  useEffect(() => {
+    try {
+      const stored = localStorage.getItem('icallog_prefill_prompt');
+      if (stored) {
+        setLyricTopic(stored);
+        setActiveSubTab('lyrics_to_song');
+        localStorage.removeItem('icallog_prefill_prompt');
+      }
+    } catch {
+      // ignore
+    }
+    const onApply = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ prompt?: string }>).detail;
+      if (detail?.prompt) {
+        setLyricTopic(detail.prompt);
+        setActiveSubTab('lyrics_to_song');
+      }
+    };
+    window.addEventListener('icallog_apply_prompt', onApply);
+    return () => window.removeEventListener('icallog_apply_prompt', onApply);
+  }, []);
 
   // Live Voice Recording State
   const [isRecording, setIsRecording] = useState<boolean>(false);
@@ -861,6 +885,18 @@ export const SongMusicStudio: React.FC<SongMusicStudioProps> = ({
                       {preset.label}
                     </button>
                   ))}
+                </div>
+
+                <div className="pt-2">
+                  <InlineGenreDescriptionBox
+                    studioName="Song, Music & Lyrics Studio"
+                    modality="music"
+                    currentPrompt={lyricTopic}
+                    onApplyStructuredPrompt={(composed) => {
+                      setLyricTopic(composed);
+                      handleGenerateAiLyrics(composed);
+                    }}
+                  />
                 </div>
               </div>
 

@@ -26,6 +26,7 @@ import {
 } from 'lucide-react';
 import { UserProfile } from '../types.ts';
 import { UniversalMediaCaptureToolbar } from './UniversalMediaCaptureToolbar.tsx';
+import { InlineGenreDescriptionBox } from './GenreDescriptionModal.tsx';
 import { enhancePrompt, generateAiDocument } from '../lib/api.ts';
 import { safeDownloadMedia } from '../lib/downloadHelper.ts';
 
@@ -254,6 +255,29 @@ export const OfficeSuite: React.FC<OfficeSuiteProps> = ({
     }
   };
 
+  // Sync with Universal All-Studio Prompt Bar & Latest Releases Radar
+  useEffect(() => {
+    try {
+      const stored = localStorage.getItem('icallog_prefill_prompt');
+      if (stored) {
+        setAiDocTopic(stored);
+        setActiveSubTab('docs');
+        localStorage.removeItem('icallog_prefill_prompt');
+      }
+    } catch {
+      // ignore
+    }
+    const onApply = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ prompt?: string }>).detail;
+      if (detail?.prompt) {
+        setAiDocTopic(detail.prompt);
+        setActiveSubTab('docs');
+      }
+    };
+    window.addEventListener('icallog_apply_prompt', onApply);
+    return () => window.removeEventListener('icallog_apply_prompt', onApply);
+  }, []);
+
   const handleDownloadDoc = (format: 'txt' | 'doc' | 'md') => {
     let mime = 'text/plain;charset=utf-8';
     let ext = format;
@@ -472,6 +496,16 @@ export const OfficeSuite: React.FC<OfficeSuiteProps> = ({
           <span>Offline Client Storage • Zero Latency</span>
         </div>
       </div>
+
+      <InlineGenreDescriptionBox
+        studioName="Office Docs, PPT & Sheets"
+        modality="document"
+        currentPrompt={aiDocTopic || docTitle}
+        onApplyStructuredPrompt={(composed) => {
+          setAiDocTopic(composed);
+          handleGenerateAiDoc(composed);
+        }}
+      />
 
       {/* ====================================================================
           VIEW 1: DOCS & WORD CREATOR

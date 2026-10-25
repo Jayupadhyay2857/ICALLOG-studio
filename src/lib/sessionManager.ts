@@ -16,7 +16,7 @@ export interface SessionData {
 
 const SESSION_STORAGE_KEY = 'icallog_session_token_v1';
 const AUTOSAVE_VAULT_KEY = 'icallog_autosave_vault_v1';
-const DEFAULT_SESSION_DURATION_MS = 15 * 60 * 1000; // 15 minutes default
+const DEFAULT_SESSION_DURATION_MS = 30 * 24 * 60 * 60 * 1000; // 30 days persistent session
 
 // Generate a client-side initial fallback token if none exists
 function generateGuestToken(): string {
@@ -29,6 +29,7 @@ function generateGuestToken(): string {
 
 /**
  * Retrieve current active session data from localStorage or create a fresh one.
+ * Automatically extends active sessions so users never face unexpected sign-in prompts.
  */
 export function getStoredSession(): SessionData {
   if (typeof window === 'undefined') {
@@ -44,10 +45,13 @@ export function getStoredSession(): SessionData {
   try {
     const parsed = getSecureLocalItem<SessionData | null>(SESSION_STORAGE_KEY, null);
     if (parsed) {
-      // If token expired more than 1 hour ago, initialize a fresh session
-      if (parsed.expiresAt && parsed.expiresAt > Date.now() - 3600 * 1000) {
-        return parsed;
-      }
+      // Auto-renew expiration on access so active sessions stay perpetually logged in
+      const refreshedSession: SessionData = {
+        ...parsed,
+        expiresAt: Date.now() + DEFAULT_SESSION_DURATION_MS,
+      };
+      saveStoredSession(refreshedSession);
+      return refreshedSession;
     }
   } catch (err) {
     console.warn('Failed to parse stored session:', err);

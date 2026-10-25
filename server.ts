@@ -25,6 +25,10 @@ import {
   generateAiSongLyrics,
   orchestrateMasterAiRequest,
   generateAiSpeech,
+  refineStudioPromptInstant,
+  fetchLiveLatestReleases,
+  generateDynamicFeatureTutorialShowcase,
+  DynamicFeatureShowcaseResult,
 } from './server/gemini.ts';
 import { UserProfile, PaymentTransaction, TransactionRecord, ProjectItem } from './server/types.ts';
 
@@ -2231,6 +2235,119 @@ app.get('/api/tasks', (req: Request, res: Response) => {
   const userId = (req.query.userId as string) || 'demo_user';
   const tasks = taskQueue.getUserJobs(userId);
   res.json({ tasks });
+});
+
+// 28. Universal Instant Prompt Refiner & Dislike Fixer Across All Studios
+app.post('/api/ai/refine-prompt', async (req: Request, res: Response) => {
+  try {
+    const result = await refineStudioPromptInstant(req.body || {});
+    res.json({ success: true, ...result });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err?.message || 'Prompt refine failed' });
+  }
+});
+
+// 29. Live Grounded Latest Releases Radar (Movies, Series, Animation, Cartoon, Anime, Games, Music, 3D/Docs)
+app.post('/api/ai/latest-releases', async (req: Request, res: Response) => {
+  try {
+    const result = await fetchLiveLatestReleases(req.body || {});
+    res.json({ success: true, ...result });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err?.message || 'Latest releases radar failed' });
+  }
+});
+
+// 30. Dynamic AI-Generated Video Tutorials & Feature Image Showcases for WelcomeBlog
+const dynamicBlogShowcases: DynamicFeatureShowcaseResult[] = [];
+const LIVE_SPOTLIGHT_ROTATION: Array<{
+  featureId: string;
+  category: 'creative_ai' | '3d_modeling' | 'video_editing' | 'prompt_engineering';
+  customTopic: string;
+}> = [
+  {
+    featureId: 'game_studio',
+    category: 'creative_ai',
+    customTopic: 'Zero-Lag 60FPS Cyber Drift Arcade Game with Touch & Gamepad Controls',
+  },
+  {
+    featureId: '3d_engine',
+    category: '3d_modeling',
+    customTopic: '17-Bone Stylized 3D Character Rigging & WebGL Metaverse Export',
+  },
+  {
+    featureId: 'media_mixer',
+    category: 'video_editing',
+    customTopic: 'Cinematic Image+Video Match-Cut Fusion & 18-Language Lip-Sync Dubbing',
+  },
+  {
+    featureId: 'quantum_director',
+    category: 'prompt_engineering',
+    customTopic: 'Master Prompt Blueprinting with Genre Matrix & Instant Delta Fix',
+  },
+];
+let liveRotationIndex = 0;
+
+app.get('/api/ai/feature-tutorial-showcase', async (req: Request, res: Response) => {
+  try {
+    const userId = (req.query.userId as string) || 'demo_user';
+    const forceRefresh = req.query.refresh === 'true';
+
+    if (dynamicBlogShowcases.length === 0 || forceRefresh) {
+      const pick = LIVE_SPOTLIGHT_ROTATION[liveRotationIndex % LIVE_SPOTLIGHT_ROTATION.length];
+      liveRotationIndex += 1;
+      const liveItem = await generateDynamicFeatureTutorialShowcase({
+        featureId: pick.featureId,
+        category: pick.category,
+        customTopic: pick.customTopic,
+      });
+      dynamicBlogShowcases.unshift(liveItem);
+      if (dynamicBlogShowcases.length > 24) {
+        dynamicBlogShowcases.pop();
+      }
+      broadcastSse('BLOG_SHOWCASE_CREATED', { showcase: liveItem, userId });
+    }
+
+    const vaultAssets = getUserAssets(userId).slice(0, 8);
+    res.json({
+      success: true,
+      items: dynamicBlogShowcases,
+      vaultAssets,
+    });
+  } catch (err: any) {
+    res.status(500).json({
+      success: false,
+      items: dynamicBlogShowcases,
+      vaultAssets: [],
+      error: err?.message || 'Failed to load dynamic tutorial showcases',
+    });
+  }
+});
+
+app.post('/api/ai/feature-tutorial-showcase', async (req: Request, res: Response) => {
+  try {
+    const { featureId, category, customTopic, style, userId = 'demo_user' } = req.body || {};
+    const generated = await generateDynamicFeatureTutorialShowcase({
+      featureId,
+      category,
+      customTopic,
+      style,
+    });
+    dynamicBlogShowcases.unshift(generated);
+    if (dynamicBlogShowcases.length > 24) {
+      dynamicBlogShowcases.pop();
+    }
+    broadcastSse('BLOG_SHOWCASE_CREATED', { showcase: generated, userId });
+    res.json({
+      success: true,
+      showcase: generated,
+      items: dynamicBlogShowcases,
+    });
+  } catch (err: any) {
+    res.status(500).json({
+      success: false,
+      error: err?.message || 'Failed to generate dynamic feature tutorial showcase',
+    });
+  }
 });
 
 // ====================================================================

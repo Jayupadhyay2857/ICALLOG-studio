@@ -30,6 +30,7 @@ import {
   TARGET_PLATFORMS,
 } from './SocialPlatformEditingToolbar.tsx';
 import { UniversalMediaCaptureToolbar } from './UniversalMediaCaptureToolbar.tsx';
+import { InlineGenreDescriptionBox } from './GenreDescriptionModal.tsx';
 import {
   SubjectFormCategory,
   SUBJECT_FORM_PRESETS,
@@ -137,6 +138,43 @@ export const VideoAudioSuite: React.FC<VideoAudioSuiteProps> = ({
   const autoDetectedVideoSubject = useMemo(() => {
     return detectSubjectFromPrompt(videoPrompt);
   }, [videoPrompt]);
+
+  // Listen to Universal Prompt Bar, Instant Fixer & Latest Releases Launch
+  useEffect(() => {
+    try {
+      const stored = localStorage.getItem('icallog_prefill_prompt');
+      if (stored) {
+        setVideoPrompt(stored);
+        localStorage.removeItem('icallog_prefill_prompt');
+      }
+    } catch {
+      // ignore
+    }
+    const onApply = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ prompt?: string; lowLagMode?: boolean }>).detail;
+      if (detail?.prompt) {
+        setVideoPrompt(detail.prompt);
+        setActiveModule('video');
+        if (detail.lowLagMode) {
+          setVideoResolution('480p');
+          setFps(30);
+        }
+      }
+    };
+    const onLowLag = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ enabled?: boolean }>).detail;
+      if (detail?.enabled) {
+        setVideoResolution('480p');
+        setFps(30);
+      }
+    };
+    window.addEventListener('icallog_apply_prompt', onApply);
+    window.addEventListener('icallog_low_lag_changed', onLowLag);
+    return () => {
+      window.removeEventListener('icallog_apply_prompt', onApply);
+      window.removeEventListener('icallog_low_lag_changed', onLowLag);
+    };
+  }, []);
 
   // Social Platform Editing Suite State
   const [editingState, setEditingState] = useState<EditingState>({
@@ -753,6 +791,17 @@ export const VideoAudioSuite: React.FC<VideoAudioSuiteProps> = ({
                   onChange={(e) => setVideoPrompt(e.target.value)}
                   className="w-full p-3 rounded-2xl bg-slate-950 border border-slate-800 text-xs text-slate-200 focus:border-cyan-500 focus:outline-none"
                 />
+                <div className="mt-2">
+                  <InlineGenreDescriptionBox
+                    studioName="Video & Audio Studio"
+                    modality="video"
+                    currentPrompt={videoPrompt}
+                    onApplyStructuredPrompt={(composed) => {
+                      setVideoPrompt(composed);
+                      onNotify('Genre & Description Applied!', 'Video & Audio prompt structured from your Genre, Theme & Description.', 'success');
+                    }}
+                  />
+                </div>
               </div>
 
               {/* Character & Subject Form Selector for Video (Auto-Detection Active by Default) */}

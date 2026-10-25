@@ -38,6 +38,7 @@ import {
 } from '../lib/choreographerEngine.ts';
 import { CustomChoreographerStudio } from './CustomChoreographerStudio.tsx';
 import { UniversalMediaCaptureToolbar } from './UniversalMediaCaptureToolbar.tsx';
+import { InlineGenreDescriptionBox } from './GenreDescriptionModal.tsx';
 
 interface ThreeCanvasProps {
   user?: UserProfile;
@@ -171,6 +172,43 @@ export const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
       setLightingPreset('cyberpunk');
     }
   };
+
+  // Sync with Universal All-Studio Prompt Bar, Low-Lag Arcade Mode & Latest Releases Radar
+  useEffect(() => {
+    try {
+      const stored = localStorage.getItem('icallog_prefill_prompt');
+      if (stored) {
+        setText3dPrompt(stored);
+        applyPromptTo3DScene(stored, text3dStyle);
+        localStorage.removeItem('icallog_prefill_prompt');
+      }
+    } catch {
+      // ignore
+    }
+    const onApply = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ prompt?: string; lowLagMode?: boolean }>).detail;
+      if (detail?.prompt) {
+        setText3dPrompt(detail.prompt);
+        applyPromptTo3DScene(detail.prompt, text3dStyle);
+        if (detail.lowLagMode) {
+          setThreeResolution('480p');
+          setModelPreset('lowpoly_bot');
+        }
+      }
+    };
+    const onLowLag = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ enabled?: boolean }>).detail;
+      if (detail?.enabled) {
+        setThreeResolution('480p');
+      }
+    };
+    window.addEventListener('icallog_apply_prompt', onApply);
+    window.addEventListener('icallog_low_lag_changed', onLowLag);
+    return () => {
+      window.removeEventListener('icallog_apply_prompt', onApply);
+      window.removeEventListener('icallog_low_lag_changed', onLowLag);
+    };
+  }, [text3dStyle]);
 
   const handleTextTo3D = () => {
     if (!text3dPrompt.trim()) return;
@@ -1113,6 +1151,17 @@ export const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
           onNotify={onNotify}
         />
       )}
+
+      <InlineGenreDescriptionBox
+        studioName="3D WebGL Engine"
+        modality="3d"
+        currentPrompt={text3dPrompt}
+        onApplyStructuredPrompt={(composed) => {
+          setText3dPrompt(composed);
+          applyPromptTo3DScene(composed, text3dStyle);
+          onNotify('3D Genre & Description Applied!', '3D Avatar, lighting & armor updated from your Genre, Theme & Description.', 'success');
+        }}
+      />
 
       {/* 3D Engine Mode Selector Bar */}
       <div className="flex flex-wrap items-center justify-between gap-2 p-2 rounded-2xl bg-slate-900/60 border border-slate-800/80 backdrop-blur-md">

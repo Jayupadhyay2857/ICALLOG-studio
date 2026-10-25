@@ -7,14 +7,30 @@
 import { UserProfile, ProjectItem } from '../types.ts';
 
 const DB_NAME = 'iCALLOG_OfflineDB_v1';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 
 export const STORES = {
   USER_STATE: 'userState',
   PROJECTS: 'projects',
   OFFLINE_QUEUE: 'offlineQueue',
   CACHED_ASSETS: 'cachedAssets',
+  GAME_SESSIONS: 'gameSessions',
 } as const;
+
+export interface GameSessionRecord {
+  id: string; // e.g. 'active_session' or genre-specific 'session_space_shooter'
+  activeGenre: string;
+  score: number;
+  highScores: Record<string, number>;
+  level: number;
+  lives: number;
+  config: any; // GameConfig (includes difficulty, playerSpeed, custom rules, prompt-generated settings)
+  architectPrompt?: string;
+  architectWinCondition?: string;
+  architectAssetTheme?: string;
+  spriteGrid?: string[][];
+  updatedAt: number;
+}
 
 export interface OfflineAction {
   id?: number;
@@ -82,6 +98,13 @@ export function initOfflineDB(): Promise<IDBDatabase> {
         // 4. Cached Assets Store (Key: asset.id or url)
         if (!db.objectStoreNames.contains(STORES.CACHED_ASSETS)) {
           db.createObjectStore(STORES.CACHED_ASSETS, { keyPath: 'id' });
+        }
+
+        // 5. Game Sessions Store (Key: session.id)
+        if (!db.objectStoreNames.contains(STORES.GAME_SESSIONS)) {
+          const sessionStore = db.createObjectStore(STORES.GAME_SESSIONS, { keyPath: 'id' });
+          sessionStore.createIndex('activeGenre', 'activeGenre', { unique: false });
+          sessionStore.createIndex('updatedAt', 'updatedAt', { unique: false });
         }
       };
 
@@ -370,6 +393,89 @@ export async function getCachedAssetFromIDB(id: string): Promise<any | null> {
   }
 }
 
+// ---------------- GAME SESSIONS OPERATIONS ----------------
+
+/**
+ * Save active game session (progress, high scores, custom rules) to IndexedDB
+ */
+export async function saveGameSessionToIDB(session: GameSessionRecord): Promise<void> {
+  try {
+    const db = await initOfflineDB();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(STORES.GAME_SESSIONS, 'readwrite');
+      const store = tx.objectStore(STORES.GAME_SESSIONS);
+      const req = store.put({
+        ...session,
+        updatedAt: Date.now(),
+      });
+      req.onsuccess = () => resolve();
+      req.onerror = () => reject(req.error);
+    });
+  } catch (err) {
+    console.warn('[OfflineDB] Could not save game session to IndexedDB:', err);
+  }
+}
+
+/**
+ * Retrieve active game session from IndexedDB by session ID (defaults to 'active_session')
+ */
+export async function getGameSessionFromIDB(id: string = 'active_session'): Promise<GameSessionRecord | null> {
+  try {
+    const db = await initOfflineDB();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(STORES.GAME_SESSIONS, 'readonly');
+      const store = tx.objectStore(STORES.GAME_SESSIONS);
+      const req = store.get(id);
+      req.onsuccess = () => {
+        resolve((req.result as GameSessionRecord) || null);
+      };
+      req.onerror = () => reject(req.error);
+    });
+  } catch (err) {
+    console.warn('[OfflineDB] Could not get game session from IndexedDB:', err);
+    return null;
+  }
+}
+
+/**
+ * Retrieve all saved game sessions across all modes
+ */
+export async function getAllGameSessionsFromIDB(): Promise<GameSessionRecord[]> {
+  try {
+    const db = await initOfflineDB();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(STORES.GAME_SESSIONS, 'readonly');
+      const store = tx.objectStore(STORES.GAME_SESSIONS);
+      const req = store.getAll();
+      req.onsuccess = () => {
+        resolve((req.result as GameSessionRecord[]) || []);
+      };
+      req.onerror = () => reject(req.error);
+    });
+  } catch (err) {
+    console.warn('[OfflineDB] Could not get all game sessions from IndexedDB:', err);
+    return [];
+  }
+}
+
+/**
+ * Delete a saved game session
+ */
+export async function deleteGameSessionFromIDB(id: string): Promise<void> {
+  try {
+    const db = await initOfflineDB();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(STORES.GAME_SESSIONS, 'readwrite');
+      const store = tx.objectStore(STORES.GAME_SESSIONS);
+      const req = store.delete(id);
+      req.onsuccess = () => resolve();
+      req.onerror = () => reject(req.error);
+    });
+  } catch (err) {
+    console.warn('[OfflineDB] Could not delete game session from IndexedDB:', err);
+  }
+}
+
 // ---------------- DIAGNOSTICS & MAINTENANCE ----------------
 
 /**
@@ -438,7 +544,7 @@ export async function getOfflineStorageDiagnostics(): Promise<OfflineDiagnostics
 export async function clearAllOfflineData(): Promise<void> {
   try {
     const db = await initOfflineDB();
-    const stores = [STORES.USER_STATE, STORES.PROJECTS, STORES.OFFLINE_QUEUE, STORES.CACHED_ASSETS];
+    const stores = [STORES.USER_STATE, STORES.PROJECTS, STORES.OFFLINE_QUEUE, STORES.CACHED_ASSETS, STORES.GAME_SESSIONS];
     await Promise.all(
       stores.map(
         (storeName) =>

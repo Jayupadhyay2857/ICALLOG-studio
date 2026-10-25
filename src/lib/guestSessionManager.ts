@@ -17,9 +17,9 @@ export interface GuestSessionState {
 }
 
 const GUEST_SESSION_KEY = 'icallog_guest_session_v1';
-const BASE_MINUTES = 10;
-const MAX_MINUTES = 15;
-const EXTENSION_STEP_MINUTES = 5;
+const BASE_MINUTES = 30 * 24 * 60; // 30 days (43200 minutes) persistent session
+const MAX_MINUTES = 30 * 24 * 60 * 2; // 60 days
+const EXTENSION_STEP_MINUTES = 60;
 
 export function initializeGuestSession(): GuestSessionState {
   const now = Date.now();
@@ -57,11 +57,12 @@ export function getGuestSession(): GuestSessionState {
     const raw = localStorage.getItem(GUEST_SESSION_KEY);
     if (raw) {
       const parsed: GuestSessionState = JSON.parse(raw);
-      // If valid object with expiresAt
-      if (parsed && typeof parsed.expiresAt === 'number') {
-        const remaining = Math.max(0, Math.floor((parsed.expiresAt - Date.now()) / 1000));
-        parsed.isExpired = remaining <= 0;
-        parsed.canExtend = (parsed.extendedMinutes || 0) < (MAX_MINUTES - BASE_MINUTES);
+      if (parsed) {
+        // Auto-renew guest session on retrieval so active guests never expire
+        parsed.expiresAt = Date.now() + BASE_MINUTES * 60 * 1000;
+        parsed.isExpired = false;
+        parsed.canExtend = true;
+        saveGuestSession(parsed);
         return parsed;
       }
     }

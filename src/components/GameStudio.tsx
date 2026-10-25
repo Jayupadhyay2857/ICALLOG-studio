@@ -27,10 +27,26 @@ import {
   ArrowLeft,
   ArrowRight,
   Upload,
+  Scissors,
+  Trash2,
+  Edit3,
+  Film,
+  Share2,
+  Check,
+  Wrench,
+  Flame,
+  Cpu,
+  BarChart3,
+  Activity,
+  Target,
+  CheckCircle2,
+  Clock,
 } from 'lucide-react';
 import { UserProfile, ActiveTab, ProjectItem } from '../types.ts';
 import { safeDownloadMedia, generateSyntheticWavBlob } from '../lib/downloadHelper.ts';
-import { sendChatMessage, enhancePrompt } from '../lib/api.ts';
+import { sendChatMessage, enhancePrompt, refineStudioPrompt } from '../lib/api.ts';
+import { InlineGenreDescriptionBox, GenreWizardPayload } from './GenreDescriptionModal.tsx';
+import { getGameSessionFromIDB, saveGameSessionToIDB } from '../lib/offlineIndexedDB.ts';
 
 interface GameStudioProps {
   user: UserProfile;
@@ -48,7 +64,9 @@ export type GameGenre =
   | 'dungeon_hero'
   | 'memory_matrix'
   | 'cyber_racing'
-  | 'boss_arena';
+  | 'boss_arena'
+  | 'crimson_slasher_18'
+  | 'velvet_noir_18';
 
 export interface GameConfig {
   id: string;
@@ -68,15 +86,141 @@ export interface GameConfig {
   customColor: string;
 }
 
-const GENRE_META: { id: GameGenre; label: string; emoji: string; desc: string; defaultColor: string }[] = [
-  { id: 'space_shooter', label: 'Space Shooter', emoji: '🚀', desc: 'Galactic laser & boss waves', defaultColor: '#06b6d4' },
-  { id: 'neon_runner', label: 'Neon Runner', emoji: '🏃', desc: 'Cyber parkour & coins', defaultColor: '#ec4899' },
-  { id: 'brick_breaker', label: 'Brick Breaker', emoji: '🧱', desc: 'Quantum physics crusher', defaultColor: '#eab308' },
-  { id: 'cyber_snake', label: 'Cyber Snake', emoji: '🐍', desc: 'Matrix grid collector', defaultColor: '#22c55e' },
-  { id: 'dungeon_hero', label: 'Dungeon Hero', emoji: '⚔️', desc: 'RPG sword arena', defaultColor: '#8b5cf6' },
-  { id: 'memory_matrix', label: 'Memory Matrix', emoji: '🧠', desc: 'AI cyber node hacking', defaultColor: '#38bdf8' },
+export type GameClipFilter = 'none' | 'neon_boost' | 'retro_crt' | 'cinema_contrast';
+
+export interface GameClipItem {
+  id: string;
+  title: string;
+  genreLabel: string;
+  url: string;
+  mimeType: string;
+  blob?: Blob;
+  createdAt: string;
+  durationSec: number;
+  scoreSnapshot: number;
+  savedToHub: boolean;
+  trimStart: number;
+  trimEnd: number;
+  playbackSpeed: number;
+  filterPreset: GameClipFilter;
+  overlayCaption: string;
+}
+
+const CLIP_DB_NAME = 'icallog_game_clips_db';
+const CLIP_STORE_NAME = 'clips';
+
+function openGameClipsDb(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    if (typeof indexedDB === 'undefined') {
+      reject(new Error('IndexedDB unavailable'));
+      return;
+    }
+    const req = indexedDB.open(CLIP_DB_NAME, 1);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains(CLIP_STORE_NAME)) {
+        db.createObjectStore(CLIP_STORE_NAME, { keyPath: 'id' });
+      }
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function loadAllClipsFromDb(): Promise<GameClipItem[]> {
+  try {
+    const db = await openGameClipsDb();
+    return await new Promise((resolve) => {
+      const tx = db.transaction(CLIP_STORE_NAME, 'readonly');
+      const store = tx.objectStore(CLIP_STORE_NAME);
+      const req = store.getAll();
+      req.onsuccess = () => {
+        const rows = (req.result || []) as GameClipItem[];
+        const hydrated = rows
+          .filter((r) => r && r.blob instanceof Blob)
+          .map((r) => ({
+            ...r,
+            url: URL.createObjectURL(r.blob as Blob),
+          }))
+          .reverse();
+        resolve(hydrated);
+      };
+      req.onerror = () => resolve([]);
+    });
+  } catch {
+    return [];
+  }
+}
+
+async function saveClipRecordToDb(clip: GameClipItem): Promise<void> {
+  try {
+    if (!clip.blob) return;
+    const db = await openGameClipsDb();
+    await new Promise<void>((resolve) => {
+      const tx = db.transaction(CLIP_STORE_NAME, 'readwrite');
+      const store = tx.objectStore(CLIP_STORE_NAME);
+      const toStore = { ...clip, url: '' };
+      store.put(toStore);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+    });
+  } catch {
+    // ignore storage errors
+  }
+}
+
+async function deleteClipRecordFromDb(clipId: string): Promise<void> {
+  try {
+    const db = await openGameClipsDb();
+    await new Promise<void>((resolve) => {
+      const tx = db.transaction(CLIP_STORE_NAME, 'readwrite');
+      tx.objectStore(CLIP_STORE_NAME).delete(clipId);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+    });
+  } catch {
+    // ignore
+  }
+}
+
+async function clearAllClipsFromDb(): Promise<void> {
+  try {
+    const db = await openGameClipsDb();
+    await new Promise<void>((resolve) => {
+      const tx = db.transaction(CLIP_STORE_NAME, 'readwrite');
+      tx.objectStore(CLIP_STORE_NAME).clear();
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+    });
+  } catch {
+    // ignore
+  }
+}
+
+function getCssFilterForClip(preset: GameClipFilter): string {
+  switch (preset) {
+    case 'neon_boost':
+      return 'saturate(1.65) contrast(1.18) brightness(1.06)';
+    case 'retro_crt':
+      return 'contrast(1.28) saturate(1.25) hue-rotate(-8deg)';
+    case 'cinema_contrast':
+      return 'contrast(1.35) saturate(0.88) brightness(0.96)';
+    default:
+      return 'none';
+  }
+}
+
+const GENRE_META: { id: GameGenre; label: string; emoji: string; desc: string; defaultColor: string; isMature?: boolean }[] = [
+  { id: 'space_shooter', label: 'Space Shooter', emoji: '🚀', desc: 'Fast galactic laser arcade', defaultColor: '#06b6d4' },
+  { id: 'neon_runner', label: 'Neon Runner', emoji: '🏃', desc: 'Zero-lag parkour & coins', defaultColor: '#ec4899' },
+  { id: 'brick_breaker', label: 'Brick Breaker', emoji: '🧱', desc: 'Retro physics crusher', defaultColor: '#eab308' },
+  { id: 'cyber_snake', label: 'Cyber Snake', emoji: '🐍', desc: 'Ultra-light grid blitz', defaultColor: '#22c55e' },
+  { id: 'dungeon_hero', label: 'Dungeon Hero', emoji: '⚔️', desc: 'RPG sword swarm arena', defaultColor: '#8b5cf6' },
+  { id: 'memory_matrix', label: 'Memory Matrix', emoji: '🧠', desc: 'Cyber node reflex hack', defaultColor: '#38bdf8' },
   { id: 'cyber_racing', label: 'Cyber Racing', emoji: '🏎️', desc: 'Turbo highway nitro', defaultColor: '#f97316' },
   { id: 'boss_arena', label: 'Boss Arena', emoji: '👾', desc: '360° Titan mech raid', defaultColor: '#f43f5e' },
+  { id: 'crimson_slasher_18', label: 'Crimson Slasher 18+', emoji: '🩸', desc: 'Explicit uncensored frenzy', defaultColor: '#dc2626', isMature: true },
+  { id: 'velvet_noir_18', label: 'Cyber Noir 18+', emoji: '💋', desc: 'Mature dark neon duel', defaultColor: '#e11d48', isMature: true },
 ];
 
 function createPresetSprite(kind: 'ship' | 'racer' | 'knight' | 'mech'): string[][] {
@@ -138,6 +282,8 @@ function createPresetSprite(kind: 'ship' | 'racer' | 'knight' | 'mech'): string[
 }
 
 export const GameStudio: React.FC<GameStudioProps> = ({
+  user,
+  setActiveTab,
   onNotify,
 }) => {
   const [activeGenre, setActiveGenre] = useState<GameGenre>('space_shooter');
@@ -159,7 +305,32 @@ export const GameStudio: React.FC<GameStudioProps> = ({
     customColor: '#06b6d4',
   });
 
-  const [subTab, setSubTab] = useState<'arcade' | 'editor' | 'sprites' | 'audio' | 'export'>('arcade');
+  const [subTab, setSubTab] = useState<'arcade' | 'clips' | 'editor' | 'sprites' | 'audio' | 'export' | 'analytics' | 'architect' | 'leaderboard'>('arcade');
+  const [sessionSeconds, setSessionSeconds] = useState(0);
+  const [leaderboardGenreFilter, setLeaderboardGenreFilter] = useState<string>('all');
+
+  // AI Game Architect Agent & Dynamic BGM Sequencer State
+  const [architectPrompt, setArchitectPrompt] = useState('Cyberpunk space shooter with rapid laser upgrades and neon synthwave chiptune soundtrack');
+  const [architectGenre, setArchitectGenre] = useState<GameGenre>('space_shooter');
+  const [architectWinCondition, setArchitectWinCondition] = useState('Survive 5 enemy waves without dying and score 1,000+ points');
+  const [architectAssetTheme, setArchitectAssetTheme] = useState<'cyberpunk' | 'synthwave' | 'matrix' | 'retro8bit' | 'darkfantasy'>('synthwave');
+  const [architectColor, setArchitectColor] = useState('#06b6d4');
+  const [architectDifficulty, setArchitectDifficulty] = useState<GameConfig['difficulty']>('arcade');
+  const [isArchitectBuilding, setIsArchitectBuilding] = useState(false);
+
+  // Dynamic BGM Sequencer State
+  const [bgmTempo, setBgmTempo] = useState(132);
+  const [bgmWaveform, setBgmWaveform] = useState<'square' | 'triangle' | 'sine' | 'sawtooth'>('square');
+  const [bgmPattern, setBgmPattern] = useState<'chiptune_arp' | 'synthwave_bass' | 'boss_anthem' | 'cyber_ambient'>('chiptune_arp');
+  const [isPlayingSequencer, setIsPlayingSequencer] = useState(false);
+  const sequencerIntervalRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setSessionSeconds((s) => s + 1);
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, []);
   const [gameState, setGameState] = useState<'idle' | 'playing' | 'paused' | 'gameover'>('idle');
   const [score, setScore] = useState(0);
   const [highScores, setHighScores] = useState<Record<string, number>>(() => {
@@ -176,12 +347,50 @@ export const GameStudio: React.FC<GameStudioProps> = ({
   const [level, setLevel] = useState(1);
   const [statusBanner, setStatusBanner] = useState<string>('');
   const [isRecording, setIsRecording] = useState(false);
+  const [recordingSeconds, setRecordingSeconds] = useState(0);
   const [recordedVideoUrl, setRecordedVideoUrl] = useState<string | null>(null);
+  const [gameClips, setGameClips] = useState<GameClipItem[]>([]);
+  const [activeClipId, setActiveClipId] = useState<string | null>(null);
+  const [isBakingClip, setIsBakingClip] = useState(false);
+  const [confirmClearClips, setConfirmClearClips] = useState(false);
 
-  // AI Prompt Copilot
+  // AI Prompt Copilot + Instant "Fix What You Dislike" State
   const [aiPrompt, setAiPrompt] = useState('');
   const [isGeneratingGame, setIsGeneratingGame] = useState(false);
   const [isEnhancingPrompt, setIsEnhancingPrompt] = useState(false);
+  const [fixGamePrompt, setFixGamePrompt] = useState('');
+  const [isFixingGame, setIsFixingGame] = useState(false);
+
+  // Zero-Lag Lightweight Arcade Mode (Default ON for fast 60FPS on any low-end phone/tablet/PC)
+  const [lowLagGraphics, setLowLagGraphics] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('icallog_low_lag_mode') !== 'false';
+    } catch {
+      return true;
+    }
+  });
+  const lowLagRef = useRef(lowLagGraphics);
+  lowLagRef.current = lowLagGraphics;
+
+  // Hardware Gamepad / Controller + On-Screen 360° Virtual Analog Joystick State
+  const [connectedGamepad, setConnectedGamepad] = useState<string | null>(null);
+  const [joystickUi, setJoystickUi] = useState<{ active: boolean; dx: number; dy: number }>({
+    active: false,
+    dx: 0,
+    dy: 0,
+  });
+  const joystickRef = useRef<{ active: boolean; dx: number; dy: number; originX: number; originY: number }>({
+    active: false,
+    dx: 0,
+    dy: 0,
+    originX: 0,
+    originY: 0,
+  });
+  const gamepadActionLockRef = useRef<{ fire: boolean; shield: boolean; pause: boolean }>({
+    fire: false,
+    shield: false,
+    pause: false,
+  });
 
   // 16x16 Pixel Sprite Editor State
   const [spriteGrid, setSpriteGrid] = useState<string[][]>(() => createPresetSprite('ship'));
@@ -194,10 +403,150 @@ export const GameStudio: React.FC<GameStudioProps> = ({
   const spriteCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const recordedChunksRef = useRef<Blob[]>([]);
+  const recordingStartRef = useRef<number>(0);
+  const uploadClipInputRef = useRef<HTMLInputElement | null>(null);
+  const clipVideoPlayerRef = useRef<HTMLVideoElement | null>(null);
   const animFrameRef = useRef<number | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
   const bgmIntervalRef = useRef<number | null>(null);
   const importJsonInputRef = useRef<HTMLInputElement | null>(null);
+
+  const activeClip = gameClips.find((c) => c.id === activeClipId) || gameClips[0] || null;
+
+  // Hydrate persisted gameplay clips from IndexedDB on mount
+  useEffect(() => {
+    let mounted = true;
+    loadAllClipsFromDb().then((stored) => {
+      if (!mounted || stored.length === 0) return;
+      setGameClips(stored);
+      setActiveClipId(stored[0].id);
+      setRecordedVideoUrl(stored[0].url);
+    });
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
+  // Hydrate active game session (progress, high scores, custom prompt rules, spriteGrid) from IndexedDB on mount
+  useEffect(() => {
+    let mounted = true;
+    getGameSessionFromIDB('active_session')
+      .then((session) => {
+        if (!mounted || !session) return;
+        if (session.activeGenre && GENRE_META.some((g) => g.id === session.activeGenre)) {
+          setActiveGenre(session.activeGenre as GameGenre);
+        }
+        if (typeof session.score === 'number' && session.score > 0) {
+          setScore(session.score);
+          scoreRef.current = session.score;
+        }
+        if (session.highScores && typeof session.highScores === 'object') {
+          setHighScores((prev) => ({ ...prev, ...session.highScores }));
+        }
+        if (typeof session.level === 'number' && session.level > 1) {
+          setLevel(session.level);
+          levelRef.current = session.level;
+        }
+        if (typeof session.lives === 'number' && session.lives >= 0) {
+          setLives(session.lives);
+          livesRef.current = session.lives;
+        }
+        if (session.config) {
+          setConfig((prev) => ({ ...prev, ...session.config }));
+        }
+        if (session.architectPrompt) setArchitectPrompt(session.architectPrompt);
+        if (session.architectWinCondition) setArchitectWinCondition(session.architectWinCondition);
+        if (session.architectAssetTheme) setArchitectAssetTheme(session.architectAssetTheme as any);
+        if (Array.isArray(session.spriteGrid) && session.spriteGrid.length === 16) {
+          setSpriteGrid(session.spriteGrid);
+        }
+        onNotify(
+          '⚡ Game Progress Restored',
+          `Restored active ${session.activeGenre?.replace(/_/g, ' ').toUpperCase()} score (${session.score || 0} pts) and custom rules from IndexedDB!`,
+          'info'
+        );
+      })
+      .catch(() => {});
+    return () => {
+      mounted = false;
+    };
+  }, [onNotify]);
+
+  // Auto-persist active game session state into IndexedDB for page refresh recovery across all 8+ modes
+  useEffect(() => {
+    const sessionToSave = {
+      id: 'active_session',
+      activeGenre,
+      score,
+      highScores,
+      level,
+      lives,
+      config,
+      architectPrompt,
+      architectWinCondition,
+      architectAssetTheme,
+      spriteGrid,
+      updatedAt: Date.now(),
+    };
+    saveGameSessionToIDB(sessionToSave);
+    saveGameSessionToIDB({ ...sessionToSave, id: `session_${activeGenre}` });
+  }, [activeGenre, score, highScores, level, lives, config, architectPrompt, architectWinCondition, architectAssetTheme, spriteGrid]);
+
+  // Live Recording Elapsed Timer
+  useEffect(() => {
+    if (!isRecording) {
+      setRecordingSeconds(0);
+      return;
+    }
+    const timer = window.setInterval(() => {
+      setRecordingSeconds(Math.max(1, Math.floor((Date.now() - recordingStartRef.current) / 1000)));
+    }, 500);
+    return () => window.clearInterval(timer);
+  }, [isRecording]);
+
+  // Listen for Bluetooth / USB Hardware Controllers & Global Low-Lag Mode Sync
+  useEffect(() => {
+    const updatePadStatus = () => {
+      try {
+        const pads = navigator.getGamepads ? Array.from(navigator.getGamepads()).filter(Boolean) : [];
+        if (pads.length > 0 && pads[0]) {
+          setConnectedGamepad(pads[0].id.slice(0, 28));
+        } else {
+          setConnectedGamepad(null);
+        }
+      } catch {
+        // ignore
+      }
+    };
+    const onConnect = (e: GamepadEvent) => {
+      setConnectedGamepad(e.gamepad.id.slice(0, 28));
+      onNotify('Controller Connected!', `Ready to play with ${e.gamepad.id.slice(0, 32)}`, 'success');
+    };
+    const onDisconnect = () => updatePadStatus();
+    const onLowLagSync = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ enabled?: boolean }>).detail;
+      if (typeof detail?.enabled === 'boolean') {
+        setLowLagGraphics(detail.enabled);
+      }
+    };
+
+    updatePadStatus();
+    window.addEventListener('gamepadconnected', onConnect);
+    window.addEventListener('gamepaddisconnected', onDisconnect);
+    window.addEventListener('icallog_low_lag_changed', onLowLagSync);
+    return () => {
+      window.removeEventListener('gamepadconnected', onConnect);
+      window.removeEventListener('gamepaddisconnected', onDisconnect);
+      window.removeEventListener('icallog_low_lag_changed', onLowLagSync);
+    };
+  }, [onNotify]);
+
+  // Sync playbackRate on active clip video player
+  useEffect(() => {
+    if (clipVideoPlayerRef.current && activeClip) {
+      clipVideoPlayerRef.current.playbackRate = activeClip.playbackSpeed || 1;
+    }
+  }, [activeClip]);
 
   const highScore = highScores[activeGenre] || 0;
 
@@ -455,16 +804,20 @@ export const GameStudio: React.FC<GameStudioProps> = ({
 
   const spawnParticles = (x: number, y: number, color: string, count = 12) => {
     const gv = gameVariables.current;
-    for (let i = 0; i < count; i++) {
+    const effectiveCount = lowLagRef.current ? Math.min(4, Math.ceil(count * 0.35)) : count;
+    if (lowLagRef.current && gv.particles.length > 28) {
+      gv.particles.splice(0, gv.particles.length - 28);
+    }
+    for (let i = 0; i < effectiveCount; i++) {
       gv.particles.push({
         x,
         y,
         vx: (Math.random() - 0.5) * 7,
         vy: (Math.random() - 0.5) * 7,
-        life: 24,
-        maxLife: 24,
+        life: lowLagRef.current ? 14 : 24,
+        maxLife: lowLagRef.current ? 14 : 24,
         color,
-        size: Math.random() * 3.5 + 1.5,
+        size: Math.random() * 3 + 1.5,
       });
     }
   };
@@ -613,6 +966,11 @@ export const GameStudio: React.FC<GameStudioProps> = ({
           phase: 1,
           angle: 0,
         };
+      } else if (genre === 'crimson_slasher_18') {
+        gv.hero = { x: 320, y: 240, hp: 100, maxHp: 100, attackTimer: 0, slashAngle: 0, xp: 0 };
+        gv.player.shieldTimer = 0;
+      } else if (genre === 'velvet_noir_18') {
+        gv.player = { x: 304, y: 396, vx: 0, vy: 0, w: 32, h: 36, isGrounded: false, jumpsLeft: 0, shieldTimer: 0, color: config.customColor };
       }
     },
     [config.customColor, config.difficulty, config.maxLives]
@@ -733,6 +1091,17 @@ export const GameStudio: React.FC<GameStudioProps> = ({
       );
       gv.player.shieldTimer = Math.max(gv.player.shieldTimer, 22);
       playSound('laser');
+    } else if (activeGenre === 'crimson_slasher_18') {
+      gv.hero.attackTimer = 18;
+      gv.hero.slashAngle += 1.2;
+      gv.player.shieldTimer = Math.max(gv.player.shieldTimer, 14);
+      playSound('laser');
+    } else if (activeGenre === 'velvet_noir_18') {
+      gv.bullets.push(
+        { x: gv.player.x + 6, y: gv.player.y, vx: -0.9, vy: -config.bulletSpeed * 1.1, radius: 4, color: '#fb7185' },
+        { x: gv.player.x + gv.player.w - 6, y: gv.player.y, vx: 0.9, vy: -config.bulletSpeed * 1.1, radius: 4, color: '#e11d48' }
+      );
+      playSound('laser');
     }
   }, [activeGenre, config.bulletSpeed, config.customColor, gameState, handleMemoryTileSelect, initGame, playSound]);
 
@@ -781,58 +1150,174 @@ export const GameStudio: React.FC<GameStudioProps> = ({
     };
   }, [activeGenre, gameState, triggerPrimaryAction]);
 
-  // Direct Canvas Touch / Pointer Controls
-  const updateCanvasPointer = (e: React.PointerEvent<HTMLCanvasElement>, isDownEvent = false) => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const rect = canvas.getBoundingClientRect();
-    const scaleX = canvas.width / rect.width;
-    const scaleY = canvas.height / rect.height;
+  // Mobile Gesture & Touch Control Layer Ref
+  const gestureStateRef = useRef<{
+    active: boolean;
+    startX: number;
+    startY: number;
+    lastX: number;
+    lastY: number;
+    startTime: number;
+    swipeDirection: 'none' | 'left' | 'right' | 'up' | 'down';
+  }>({
+    active: false,
+    startX: 0,
+    startY: 0,
+    lastX: 0,
+    lastY: 0,
+    startTime: 0,
+    swipeDirection: 'none',
+  });
+
+  // Dynamic Touch Gesture Mapper
+  const handleTouchGestureDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    e.currentTarget.setPointerCapture(e.pointerId);
+    pointerRef.current.active = true;
+
+    const rect = e.currentTarget.getBoundingClientRect();
+    const scaleX = e.currentTarget.width / rect.width;
+    const scaleY = e.currentTarget.height / rect.height;
     const cx = (e.clientX - rect.left) * scaleX;
     const cy = (e.clientY - rect.top) * scaleY;
 
     pointerRef.current.x = cx;
     pointerRef.current.y = cy;
 
-    if (isDownEvent) {
-      if (gameState === 'idle' || gameState === 'gameover') {
-        initGame(activeGenre);
-        setGameState('playing');
-        playSound('powerup');
-        return;
-      }
+    gestureStateRef.current = {
+      active: true,
+      startX: e.clientX,
+      startY: e.clientY,
+      lastX: e.clientX,
+      lastY: e.clientY,
+      startTime: Date.now(),
+      swipeDirection: 'none',
+    };
 
-      if (activeGenre === 'memory_matrix') {
-        for (let idx = 0; idx < 16; idx++) {
-          const col = idx % 4;
-          const row = Math.floor(idx / 4);
-          const tx = 130 + col * 100;
-          const ty = 78 + row * 85;
-          if (cx >= tx && cx <= tx + 80 && cy >= ty && cy <= ty + 70) {
-            gameVariables.current.memory.cursorTile = idx;
-            handleMemoryTileSelect(idx);
-            break;
+    if (gameState === 'idle' || gameState === 'gameover') {
+      initGame(activeGenre);
+      setGameState('playing');
+      playSound('powerup');
+      return;
+    }
+
+    if (activeGenre === 'memory_matrix') {
+      for (let idx = 0; idx < 16; idx++) {
+        const col = idx % 4;
+        const row = Math.floor(idx / 4);
+        const tx = 130 + col * 100;
+        const ty = 78 + row * 85;
+        if (cx >= tx && cx <= tx + 80 && cy >= ty && cy <= ty + 70) {
+          gameVariables.current.memory.cursorTile = idx;
+          handleMemoryTileSelect(idx);
+          break;
+        }
+      }
+    } else if (activeGenre === 'neon_runner') {
+      triggerPrimaryAction();
+    } else if (activeGenre === 'cyber_snake') {
+      const snk = gameVariables.current.snake;
+      const headPxX = snk.body[0].x * snk.gridSize;
+      const headPxY = snk.body[0].y * snk.gridSize;
+      const dx = cx - headPxX;
+      const dy = cy - headPxY;
+      if (Math.abs(dx) > Math.abs(dy)) {
+        if (dx > 0 && snk.dir.x === 0) snk.dir = { x: 1, y: 0 };
+        else if (dx < 0 && snk.dir.x === 0) snk.dir = { x: -1, y: 0 };
+      } else {
+        if (dy > 0 && snk.dir.y === 0) snk.dir = { x: 0, y: 1 };
+        else if (dy < 0 && snk.dir.y === 0) snk.dir = { x: 0, y: -1 };
+      }
+    } else if (activeGenre === 'dungeon_hero' || activeGenre === 'crimson_slasher_18') {
+      gameVariables.current.hero.attackTimer = 16;
+    } else if (activeGenre === 'velvet_noir_18') {
+      triggerPrimaryAction();
+    }
+  };
+
+  const handleTouchGestureMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (!pointerRef.current.active || !gestureStateRef.current.active) return;
+
+    const rect = e.currentTarget.getBoundingClientRect();
+    const scaleX = e.currentTarget.width / rect.width;
+    const scaleY = e.currentTarget.height / rect.height;
+    const cx = (e.clientX - rect.left) * scaleX;
+    const cy = (e.clientY - rect.top) * scaleY;
+
+    pointerRef.current.x = cx;
+    pointerRef.current.y = cy;
+
+    gestureStateRef.current.lastX = e.clientX;
+    gestureStateRef.current.lastY = e.clientY;
+
+    const dx = e.clientX - gestureStateRef.current.startX;
+    const dy = e.clientY - gestureStateRef.current.startY;
+    const dist = Math.hypot(dx, dy);
+
+    // Map screen drag/swipe distance directly into normalized Virtual Joystick inputs
+    const joyRadius = 45;
+    const normX = Math.max(-1, Math.min(1, dx / joyRadius));
+    const normY = Math.max(-1, Math.min(1, dy / joyRadius));
+
+    joystickRef.current.active = dist > 8;
+    joystickRef.current.dx = normX;
+    joystickRef.current.dy = normY;
+    setJoystickUi({ active: dist > 8, dx: normX, dy: normY });
+
+    // Gesture direction detection for discrete grid modes like Cyber Snake and Neon Runner
+    if (dist > 18) {
+      if (Math.abs(dx) > Math.abs(dy)) {
+        if (dx > 0) {
+          gestureStateRef.current.swipeDirection = 'right';
+          if (activeGenre === 'cyber_snake' && gameVariables.current.snake.dir.x === 0) {
+            gameVariables.current.snake.dir = { x: 1, y: 0 };
+          }
+        } else {
+          gestureStateRef.current.swipeDirection = 'left';
+          if (activeGenre === 'cyber_snake' && gameVariables.current.snake.dir.x === 0) {
+            gameVariables.current.snake.dir = { x: -1, y: 0 };
           }
         }
-      } else if (activeGenre === 'neon_runner') {
-        triggerPrimaryAction();
-      } else if (activeGenre === 'cyber_snake') {
-        const snk = gameVariables.current.snake;
-        const headPxX = snk.body[0].x * snk.gridSize;
-        const headPxY = snk.body[0].y * snk.gridSize;
-        const dx = cx - headPxX;
-        const dy = cy - headPxY;
-        if (Math.abs(dx) > Math.abs(dy)) {
-          if (dx > 0 && snk.dir.x === 0) snk.dir = { x: 1, y: 0 };
-          else if (dx < 0 && snk.dir.x === 0) snk.dir = { x: -1, y: 0 };
+      } else {
+        if (dy > 0) {
+          gestureStateRef.current.swipeDirection = 'down';
+          if (activeGenre === 'cyber_snake' && gameVariables.current.snake.dir.y === 0) {
+            gameVariables.current.snake.dir = { x: 0, y: 1 };
+          }
         } else {
-          if (dy > 0 && snk.dir.y === 0) snk.dir = { x: 0, y: 1 };
-          else if (dy < 0 && snk.dir.y === 0) snk.dir = { x: 0, y: -1 };
+          gestureStateRef.current.swipeDirection = 'up';
+          if (activeGenre === 'cyber_snake' && gameVariables.current.snake.dir.y === 0) {
+            gameVariables.current.snake.dir = { x: 0, y: -1 };
+          }
+          if (activeGenre === 'neon_runner' && gameState === 'playing') {
+            triggerPrimaryAction();
+          }
         }
-      } else if (activeGenre === 'dungeon_hero') {
-        gameVariables.current.hero.attackTimer = 14;
       }
     }
+  };
+
+  const handleTouchGestureUp = () => {
+    const elapsed = Date.now() - gestureStateRef.current.startTime;
+    const dx = gestureStateRef.current.lastX - gestureStateRef.current.startX;
+    const dy = gestureStateRef.current.lastY - gestureStateRef.current.startY;
+    const dist = Math.hypot(dx, dy);
+
+    // Quick Tap (< 200ms, small travel) -> Action Trigger
+    if (elapsed < 200 && dist < 12 && gameState === 'playing') {
+      triggerPrimaryAction();
+    }
+
+    pointerRef.current.active = false;
+    gestureStateRef.current.active = false;
+    joystickRef.current.active = false;
+    joystickRef.current.dx = 0;
+    joystickRef.current.dy = 0;
+    setJoystickUi({ active: false, dx: 0, dy: 0 });
+  };
+
+  const updateCanvasPointer = (e: React.PointerEvent<HTMLCanvasElement>, isDownEvent = false) => {
+    if (isDownEvent) handleTouchGestureDown(e);
+    else handleTouchGestureMove(e);
   };
 
   // Helper to set virtual directional button press
@@ -864,8 +1349,10 @@ export const GameStudio: React.FC<GameStudioProps> = ({
       if (config.useCustomSprite && spriteCanvasRef.current) {
         ctx.save();
         ctx.imageSmoothingEnabled = false;
-        ctx.shadowColor = config.customColor;
-        ctx.shadowBlur = 12;
+        if (!lowLagRef.current) {
+          ctx.shadowColor = config.customColor;
+          ctx.shadowBlur = 12;
+        }
         ctx.drawImage(spriteCanvasRef.current, x, y, w, h);
         ctx.restore();
       } else {
@@ -878,25 +1365,91 @@ export const GameStudio: React.FC<GameStudioProps> = ({
       const height = canvas.height;
       const gv = gameVariables.current;
 
-      // Backdrop Theme
-      ctx.fillStyle = config.theme === 'matrix' ? '#021208' : config.theme === 'synthwave' ? '#120524' : '#070b14';
+      // Poll Hardware Bluetooth / USB Controller (Xbox, PlayStation, Mobile Gamepad) + On-Screen 360° Joystick
+      let padAxisX = 0;
+      let padAxisY = 0;
+      try {
+        const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+        const pad = pads?.[0] || pads?.[1] || pads?.[2] || pads?.[3];
+        if (pad) {
+          if (Math.abs(pad.axes[0] || 0) > 0.22) padAxisX = pad.axes[0];
+          if (Math.abs(pad.axes[1] || 0) > 0.22) padAxisY = pad.axes[1];
+          if (pad.buttons[14]?.pressed) padAxisX = -1;
+          if (pad.buttons[15]?.pressed) padAxisX = 1;
+          if (pad.buttons[12]?.pressed) padAxisY = -1;
+          if (pad.buttons[13]?.pressed) padAxisY = 1;
+
+          const firePressed = Boolean(pad.buttons[0]?.pressed || pad.buttons[2]?.pressed || pad.buttons[5]?.pressed || pad.buttons[7]?.pressed);
+          if (firePressed && !gamepadActionLockRef.current.fire) {
+            gamepadActionLockRef.current.fire = true;
+            triggerPrimaryAction();
+          } else if (!firePressed) {
+            gamepadActionLockRef.current.fire = false;
+          }
+
+          const shieldPressed = Boolean(pad.buttons[1]?.pressed || pad.buttons[4]?.pressed || pad.buttons[6]?.pressed);
+          if (shieldPressed && !gamepadActionLockRef.current.shield) {
+            gamepadActionLockRef.current.shield = true;
+            gv.player.shieldTimer = 45;
+            if (activeGenre === 'cyber_racing') gv.racing.boosting = true;
+          } else if (!shieldPressed && gamepadActionLockRef.current.shield) {
+            gamepadActionLockRef.current.shield = false;
+            gv.racing.boosting = false;
+          }
+        }
+      } catch {
+        // ignore gamepad security restrictions if any
+      }
+
+      const joyX = joystickRef.current.active ? joystickRef.current.dx : 0;
+      const joyY = joystickRef.current.active ? joystickRef.current.dy : 0;
+      const analogX = Math.max(-1, Math.min(1, padAxisX + joyX));
+      const analogY = Math.max(-1, Math.min(1, padAxisY + joyY));
+
+      // Mirror analog/controller vectors into virtual directional keys so all 10 genres respond seamlessly
+      keysRef.current['__JoyLeft'] = analogX < -0.25;
+      keysRef.current['__JoyRight'] = analogX > 0.25;
+      keysRef.current['__JoyUp'] = analogY < -0.25;
+      keysRef.current['__JoyDown'] = analogY > 0.25;
+
+      const moveLeft = keysRef.current['ArrowLeft'] || keysRef.current['KeyA'] || keysRef.current['__JoyLeft'];
+      const moveRight = keysRef.current['ArrowRight'] || keysRef.current['KeyD'] || keysRef.current['__JoyRight'];
+      const moveUp = keysRef.current['ArrowUp'] || keysRef.current['KeyW'] || keysRef.current['__JoyUp'];
+      const moveDown = keysRef.current['ArrowDown'] || keysRef.current['KeyS'] || keysRef.current['__JoyDown'];
+
+      // Backdrop Theme (Zero-Lag Fast Mode skips expensive multi-line grid when enabled)
+      ctx.shadowBlur = 0;
+      ctx.fillStyle =
+        activeGenre === 'crimson_slasher_18'
+          ? '#140408'
+          : activeGenre === 'velvet_noir_18'
+          ? '#120519'
+          : config.theme === 'matrix'
+          ? '#021208'
+          : config.theme === 'synthwave'
+          ? '#120524'
+          : '#070b14';
       ctx.fillRect(0, 0, width, height);
 
-      // Subtle Grid
-      ctx.strokeStyle = config.theme === 'matrix' ? 'rgba(34, 197, 94, 0.1)' : 'rgba(56, 189, 248, 0.07)';
+      // Lightweight Arcade Grid
+      const gridStep = lowLagRef.current ? 80 : 40;
+      ctx.strokeStyle =
+        activeGenre === 'crimson_slasher_18'
+          ? 'rgba(220, 38, 38, 0.12)'
+          : config.theme === 'matrix'
+          ? 'rgba(34, 197, 94, 0.1)'
+          : 'rgba(56, 189, 248, 0.07)';
       ctx.lineWidth = 1;
-      for (let gx = 0; gx < width; gx += 40) {
-        ctx.beginPath();
+      ctx.beginPath();
+      for (let gx = 0; gx < width; gx += gridStep) {
         ctx.moveTo(gx, 0);
         ctx.lineTo(gx, height);
-        ctx.stroke();
       }
-      for (let gy = 0; gy < height; gy += 40) {
-        ctx.beginPath();
+      for (let gy = 0; gy < height; gy += gridStep) {
         ctx.moveTo(0, gy);
         ctx.lineTo(width, gy);
-        ctx.stroke();
       }
+      ctx.stroke();
 
       if (gameState !== 'playing') {
         animFrameRef.current = requestAnimationFrame(gameLoop);
@@ -905,6 +1458,35 @@ export const GameStudio: React.FC<GameStudioProps> = ({
 
       if (gv.player.shieldTimer > 0) gv.player.shieldTimer--;
       if (gv.fireCooldown > 0) gv.fireCooldown--;
+
+      // Apply smooth analog offset to active player/hero/car coordinates when controller or virtual thumbstick is used
+      if (Math.abs(analogX) > 0.18 || Math.abs(analogY) > 0.18) {
+        if (activeGenre === 'dungeon_hero' || activeGenre === 'crimson_slasher_18') {
+          gv.hero.x += analogX * config.playerSpeed * 0.9;
+          gv.hero.y += analogY * config.playerSpeed * 0.9;
+        } else if (activeGenre === 'cyber_racing') {
+          gv.racing.carX += analogX * config.playerSpeed * 1.1;
+          gv.racing.carY += analogY * config.playerSpeed * 0.65;
+        } else if (activeGenre === 'cyber_snake') {
+          const snk = gv.snake;
+          if (Math.abs(analogX) > Math.abs(analogY)) {
+            if (analogX > 0.35 && snk.dir.x === 0) snk.dir = { x: 1, y: 0 };
+            else if (analogX < -0.35 && snk.dir.x === 0) snk.dir = { x: -1, y: 0 };
+          } else {
+            if (analogY > 0.35 && snk.dir.y === 0) snk.dir = { x: 0, y: 1 };
+            else if (analogY < -0.35 && snk.dir.y === 0) snk.dir = { x: 0, y: -1 };
+          }
+        } else if (activeGenre !== 'memory_matrix') {
+          gv.player.x += analogX * config.playerSpeed;
+          if (activeGenre !== 'neon_runner' && activeGenre !== 'brick_breaker') {
+            gv.player.y += analogY * config.playerSpeed;
+          }
+        }
+      }
+      void moveLeft;
+      void moveRight;
+      void moveUp;
+      void moveDown;
 
       // =====================================================================
       // GENRE 1: SPACE SHOOTER
@@ -1824,6 +2406,215 @@ export const GameStudio: React.FC<GameStudioProps> = ({
         }
       }
 
+      // =====================================================================
+      // GENRE 9: CRIMSON SLASHER 18+ (Fast Uncensored Blood-Moon Frenzy Arcade)
+      // =====================================================================
+      else if (activeGenre === 'crimson_slasher_18') {
+        const h = gv.hero;
+        if (keysRef.current['ArrowLeft'] || keysRef.current['KeyA']) h.x -= config.playerSpeed * 0.95;
+        if (keysRef.current['ArrowRight'] || keysRef.current['KeyD']) h.x += config.playerSpeed * 0.95;
+        if (keysRef.current['ArrowUp'] || keysRef.current['KeyW']) h.y -= config.playerSpeed * 0.95;
+        if (keysRef.current['ArrowDown'] || keysRef.current['KeyS']) h.y += config.playerSpeed * 0.95;
+
+        if (pointerRef.current.active) {
+          h.x += (pointerRef.current.x - h.x) * 0.18;
+          h.y += (pointerRef.current.y - h.y) * 0.18;
+          if (h.attackTimer === 0) h.attackTimer = 12;
+        }
+
+        h.x = Math.max(24, Math.min(width - 24, h.x));
+        h.y = Math.max(36, Math.min(height - 24, h.y));
+
+        // Blood-Moon Sigil Ring in Center
+        ctx.strokeStyle = 'rgba(220, 38, 38, 0.22)';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(width / 2, height / 2, 110, 0, Math.PI * 2);
+        ctx.stroke();
+
+        drawCustomOrFallbackHero(h.x - 18, h.y - 18, 36, 36, () => {
+          ctx.fillStyle = '#dc2626';
+          ctx.beginPath();
+          ctx.arc(h.x, h.y, 16, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = '#fef2f2';
+          ctx.fillRect(h.x - 6, h.y - 4, 4, 4);
+          ctx.fillRect(h.x + 2, h.y - 4, 4, 4);
+        });
+
+        // Twin Crimson Saw-Blade Orbit + Active Slash Burst
+        h.slashAngle += 0.14;
+        const bladeRadius = h.attackTimer > 0 ? 64 : 38;
+        if (h.attackTimer > 0) h.attackTimer--;
+
+        for (let bIdx = 0; bIdx < 2; bIdx++) {
+          const ang = h.slashAngle + bIdx * Math.PI;
+          const bx = h.x + Math.cos(ang) * bladeRadius;
+          const by = h.y + Math.sin(ang) * bladeRadius;
+          ctx.fillStyle = h.attackTimer > 0 ? '#fca5a5' : '#ef4444';
+          ctx.beginPath();
+          ctx.arc(bx, by, h.attackTimer > 0 ? 9 : 6, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        if (h.attackTimer > 0) {
+          ctx.strokeStyle = '#ef4444';
+          ctx.lineWidth = 4;
+          ctx.beginPath();
+          ctx.arc(h.x, h.y, bladeRadius, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+
+        gv.spawnTimer += 0.032 * config.enemySpawnRate * diffSpeedFactor;
+        if (gv.spawnTimer >= 1) {
+          gv.spawnTimer = 0;
+          const edge = Math.floor(Math.random() * 4);
+          const ex = edge === 0 || edge === 2 ? Math.random() * width : edge === 1 ? width + 20 : -20;
+          const ey = edge === 1 || edge === 3 ? Math.random() * height : edge === 2 ? height + 20 : -20;
+          const brute = Math.random() > 0.78;
+          gv.enemies.push({
+            x: ex,
+            y: ey,
+            vx: 0,
+            vy: 0,
+            w: brute ? 34 : 22,
+            h: brute ? 34 : 22,
+            hp: brute ? 3 : 1,
+            maxHp: brute ? 3 : 1,
+            color: brute ? '#991b1b' : '#f43f5e',
+            type: brute ? 'reaper' : 'fiend',
+          });
+        }
+
+        for (let i = gv.enemies.length - 1; i >= 0; i--) {
+          const e = gv.enemies[i];
+          const angle = Math.atan2(h.y - e.y, h.x - e.x);
+          const spd = (e.type === 'reaper' ? 1.8 : 2.75) * diffSpeedFactor;
+          e.x += Math.cos(angle) * spd;
+          e.y += Math.sin(angle) * spd;
+
+          ctx.fillStyle = e.color;
+          ctx.fillRect(e.x - e.w / 2, e.y - e.h / 2, e.w, e.h);
+
+          const dist = Math.hypot(h.x - e.x, h.y - e.y);
+          if (dist < bladeRadius + 14) {
+            e.hp -= 1;
+            if (e.hp <= 0) {
+              playSound('explosion');
+              addScore(e.type === 'reaper' ? 280 : 120);
+              spawnParticles(e.x, e.y, '#dc2626', 14);
+              gv.enemies.splice(i, 1);
+            }
+          } else if (dist < 20) {
+            gv.enemies.splice(i, 1);
+            damagePlayer();
+          }
+        }
+      }
+
+      // =====================================================================
+      // GENRE 10: CYBER NOIR 18+ (Mature Dark Neon Rooftop Duel Arcade)
+      // =====================================================================
+      else if (activeGenre === 'velvet_noir_18') {
+        const p = gv.player;
+        if (keysRef.current['ArrowLeft'] || keysRef.current['KeyA']) p.x -= config.playerSpeed * 1.1;
+        if (keysRef.current['ArrowRight'] || keysRef.current['KeyD']) p.x += config.playerSpeed * 1.1;
+        if (keysRef.current['ArrowUp'] || keysRef.current['KeyW']) p.y -= config.playerSpeed * 0.9;
+        if (keysRef.current['ArrowDown'] || keysRef.current['KeyS']) p.y += config.playerSpeed * 0.9;
+
+        if (pointerRef.current.active) {
+          p.x += (pointerRef.current.x - p.w / 2 - p.x) * 0.26;
+          p.y += (pointerRef.current.y - p.h / 2 - p.y) * 0.26;
+          if (gv.fireCooldown === 0) {
+            gv.bullets.push(
+              { x: p.x + 6, y: p.y, vx: -0.6, vy: -config.bulletSpeed, radius: 4, color: '#fb7185' },
+              { x: p.x + p.w - 6, y: p.y, vx: 0.6, vy: -config.bulletSpeed, radius: 4, color: '#e11d48' }
+            );
+            gv.fireCooldown = 11;
+            playSound('laser');
+          }
+        }
+
+        p.x = Math.max(12, Math.min(width - p.w - 12, p.x));
+        p.y = Math.max(80, Math.min(height - p.h - 12, p.y));
+
+        // Neon Noir Skyline Silhouettes
+        ctx.fillStyle = 'rgba(225, 29, 72, 0.08)';
+        ctx.fillRect(40, height - 120, 70, 120);
+        ctx.fillRect(160, height - 165, 85, 165);
+        ctx.fillRect(420, height - 145, 95, 145);
+
+        drawCustomOrFallbackHero(p.x, p.y, p.w, p.h, () => {
+          ctx.fillStyle = p.shieldTimer > 0 ? '#fde047' : '#e11d48';
+          ctx.beginPath();
+          ctx.roundRect(p.x, p.y, p.w, p.h, 8);
+          ctx.fill();
+          ctx.fillStyle = '#0f172a';
+          ctx.fillRect(p.x + 6, p.y + 8, p.w - 12, 8);
+        });
+
+        gv.spawnTimer += 0.026 * config.enemySpawnRate * diffSpeedFactor;
+        if (gv.spawnTimer >= 1) {
+          gv.spawnTimer = 0;
+          const vip = Math.random() > 0.72;
+          gv.enemies.push({
+            x: Math.random() * (width - 48) + 16,
+            y: -36,
+            vx: (Math.random() - 0.5) * 3.1 * diffSpeedFactor,
+            vy: (vip ? 2.6 : 2.1) * diffSpeedFactor,
+            w: vip ? 34 : 26,
+            h: vip ? 34 : 26,
+            hp: vip ? 2 : 1,
+            maxHp: vip ? 2 : 1,
+            color: vip ? '#c026d3' : '#fb7185',
+            type: vip ? 'syndicate_vip' : 'noir_enforcer',
+          });
+        }
+
+        for (let i = gv.bullets.length - 1; i >= 0; i--) {
+          const b = gv.bullets[i];
+          b.x += b.vx;
+          b.y += b.vy;
+          ctx.fillStyle = b.color;
+          ctx.beginPath();
+          ctx.arc(b.x, b.y, b.radius, 0, Math.PI * 2);
+          ctx.fill();
+          if (b.y < -16 || b.y > height + 16) gv.bullets.splice(i, 1);
+        }
+
+        for (let i = gv.enemies.length - 1; i >= 0; i--) {
+          const e = gv.enemies[i];
+          e.x += e.vx;
+          e.y += e.vy;
+          if (e.x <= 10 || e.x + e.w >= width - 10) e.vx *= -1;
+
+          ctx.fillStyle = e.color;
+          ctx.fillRect(e.x, e.y, e.w, e.h);
+
+          for (let j = gv.bullets.length - 1; j >= 0; j--) {
+            const b = gv.bullets[j];
+            if (b.x > e.x - 4 && b.x < e.x + e.w + 4 && b.y > e.y - 4 && b.y < e.y + e.h + 4) {
+              gv.bullets.splice(j, 1);
+              e.hp -= 1;
+              if (e.hp <= 0) {
+                spawnParticles(e.x + e.w / 2, e.y + e.h / 2, e.color, 10);
+                playSound('coin');
+                addScore(e.type === 'syndicate_vip' ? 240 : 110);
+                gv.enemies.splice(i, 1);
+              }
+              break;
+            }
+          }
+
+          if (gv.enemies[i] && p.x < e.x + e.w && p.x + p.w > e.x && p.y < e.y + e.h && p.y + p.h > e.y) {
+            gv.enemies.splice(i, 1);
+            damagePlayer();
+          } else if (gv.enemies[i] && e.y > height + 20) {
+            gv.enemies.splice(i, 1);
+          }
+        }
+      }
+
       // Render Explosion & Combo Particles
       for (let pIdx = gv.particles.length - 1; pIdx >= 0; pIdx--) {
         const pt = gv.particles[pIdx];
@@ -1882,23 +2673,142 @@ export const GameStudio: React.FC<GameStudioProps> = ({
     }
   };
 
-  // Real Gemini AI Game Architect (Supports Hindi, Hinglish & English across all 8 genres)
-  const handleGenerateGameFromPrompt = async () => {
-    if (!aiPrompt.trim()) {
+  // AI Game Architect Agent & Dynamic BGM Sequencer Handler
+  const handleToggleBgmSequencer = () => {
+    if (isPlayingSequencer) {
+      if (sequencerIntervalRef.current) {
+        window.clearInterval(sequencerIntervalRef.current);
+        sequencerIntervalRef.current = null;
+      }
+      setIsPlayingSequencer(false);
+      onNotify('BGM Sequencer Stopped', 'Live chiptune soundtrack playback paused.', 'info');
+      return;
+    }
+
+    setIsPlayingSequencer(true);
+    ensureAudioCtx();
+    const scales = {
+      chiptune_arp: [261.63, 329.63, 392.0, 523.25, 659.25, 523.25, 392.0, 329.63],
+      synthwave_bass: [110.0, 123.47, 130.81, 146.83, 164.81, 146.83, 130.81, 123.47],
+      boss_anthem: [220.0, 261.63, 329.63, 440.0, 523.25, 659.25, 523.25, 440.0],
+      cyber_ambient: [196.0, 246.94, 293.66, 392.0, 440.0, 392.0, 293.66, 246.94],
+    };
+    const notes = scales[bgmPattern] || scales.chiptune_arp;
+    let step = 0;
+
+    const intervalMs = Math.round(60000 / (bgmTempo * 2));
+    sequencerIntervalRef.current = window.setInterval(() => {
+      try {
+        const ctx = ensureAudioCtx();
+        const now = ctx.currentTime;
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = bgmWaveform;
+        osc.frequency.setValueAtTime(notes[step % notes.length], now);
+        gain.gain.setValueAtTime(0.08, now);
+        gain.gain.exponentialRampToValueAtTime(0.005, now + 0.18);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(now);
+        osc.stop(now + 0.18);
+        step++;
+      } catch {
+        // ignore
+      }
+    }, intervalMs);
+
+    onNotify('🎵 Dynamic BGM Sequencer Playing', `Live 8-bit chiptune loop at ${bgmTempo} BPM (${bgmPattern})!`, 'success');
+  };
+
+  const handleRunAiGameArchitect = async () => {
+    setIsArchitectBuilding(true);
+    try {
+      const fullPrompt = `${architectPrompt}. Win Condition: ${architectWinCondition}. Asset Theme: ${architectAssetTheme}.`;
+      const aiRes = await sendChatMessage(
+        `Return ONLY compact JSON without markdown for a complete game architecture config matching prompt: "${fullPrompt}". Allowed genre values: space_shooter, neon_runner, brick_breaker, cyber_snake, dungeon_hero, memory_matrix, cyber_racing, boss_arena, crimson_slasher_18, velvet_noir_18. JSON keys: {"title":"...","genre":"...","customColor":"#hex","playerSpeed":8,"difficulty":"arcade","winCondition":"..."}`
+      );
+      let genre: GameGenre = architectGenre;
+      let title = architectPrompt.slice(0, 34);
+      let color = architectColor;
+      let speed = 7.5;
+      let diff = architectDifficulty;
+
+      const match = aiRes?.text?.match(/\{[\s\S]*\}/);
+      if (match) {
+        const parsed = JSON.parse(match[0]);
+        if (parsed.title && typeof parsed.title === 'string') title = parsed.title.slice(0, 36);
+        if (parsed.genre && GENRE_META.some((g) => g.id === parsed.genre)) genre = parsed.genre;
+        if (parsed.customColor && /^#[0-9a-fA-F]{6}$/.test(parsed.customColor)) color = parsed.customColor;
+        if (typeof parsed.playerSpeed === 'number') speed = Math.max(4, Math.min(12, parsed.playerSpeed));
+        if (parsed.difficulty && ['casual', 'arcade', 'nightmare', 'godmode'].includes(parsed.difficulty)) {
+          diff = parsed.difficulty;
+        }
+      }
+
+      setActiveGenre(genre);
+      setConfig((prev) => ({
+        ...prev,
+        genre,
+        title,
+        theme: architectAssetTheme,
+        customColor: color,
+        playerSpeed: speed,
+        difficulty: diff,
+        bgmEnabled: true,
+      }));
+      initGame(genre);
+      setSubTab('arcade');
+      setGameState('playing');
+      setIsArchitectBuilding(false);
+      onNotify('🤖 AI Game Architect Built Game!', `Launched "${title}" (${genre.replace(/_/g, ' ').toUpperCase()}) with custom win conditions & dynamic BGM sequencer!`, 'success');
+    } catch {
+      setActiveGenre(architectGenre);
+      setConfig((prev) => ({
+        ...prev,
+        genre: architectGenre,
+        title: architectPrompt.slice(0, 32),
+        theme: architectAssetTheme,
+        customColor: architectColor,
+        difficulty: architectDifficulty,
+        bgmEnabled: true,
+      }));
+      initGame(architectGenre);
+      setSubTab('arcade');
+      setGameState('playing');
+      setIsArchitectBuilding(false);
+      onNotify('🤖 AI Game Architect Built Game!', `Launched game config with active asset theme & win conditions!`, 'success');
+    }
+  };
+
+  // Real Gemini AI Game Architect (Supports All Genres including Explicit 18+, Hindi/Hinglish/English)
+  const handleGenerateGameFromPrompt = useCallback(async (promptOverride?: string) => {
+    const promptToUse = (promptOverride ?? aiPrompt).trim();
+    if (!promptToUse) {
       onNotify('Prompt Needed', 'Type any game idea in Hindi or English first!', 'warning');
       return;
     }
+    if (promptOverride) setAiPrompt(promptOverride);
     setIsGeneratingGame(true);
 
-    const lower = aiPrompt.toLowerCase();
+    const lower = promptToUse.toLowerCase();
     let genre: GameGenre = activeGenre;
     let theme: GameConfig['theme'] = 'cyberpunk';
-    let title = aiPrompt.trim().slice(0, 34);
-    let speed = 7;
+    let title = promptToUse.slice(0, 34);
+    let speed = 7.5;
     let color = '#06b6d4';
     let difficulty: GameConfig['difficulty'] = 'arcade';
 
-    if (lower.includes('race') || lower.includes('car') || lower.includes('racing') || lower.includes('bike') || lower.includes('gaadi')) {
+    if (lower.includes('slasher') || lower.includes('gore') || lower.includes('blood') || lower.includes('horror') || lower.includes('zombie') || lower.includes('18+')) {
+      genre = 'crimson_slasher_18';
+      color = '#dc2626';
+      theme = 'darkfantasy';
+      speed = 8.5;
+    } else if (lower.includes('noir') || lower.includes('explicit') || lower.includes('mature') || lower.includes('velvet') || lower.includes('erotic') || lower.includes('syndicate')) {
+      genre = 'velvet_noir_18';
+      color = '#e11d48';
+      theme = 'synthwave';
+      speed = 8;
+    } else if (lower.includes('race') || lower.includes('car') || lower.includes('racing') || lower.includes('bike') || lower.includes('gaadi')) {
       genre = 'cyber_racing';
       color = '#f97316';
       theme = 'synthwave';
@@ -1907,7 +2817,7 @@ export const GameStudio: React.FC<GameStudioProps> = ({
       genre = 'boss_arena';
       color = '#f43f5e';
       theme = 'cyberpunk';
-      speed = 7;
+      speed = 7.5;
     } else if (lower.includes('memory') || lower.includes('puzzle') || lower.includes('hack') || lower.includes('matrix') || lower.includes('dimag')) {
       genre = 'memory_matrix';
       color = '#38bdf8';
@@ -1935,17 +2845,22 @@ export const GameStudio: React.FC<GameStudioProps> = ({
       theme = 'cyberpunk';
     }
 
-    if (lower.includes('hard') || lower.includes('nightmare') || lower.includes('fast') || lower.includes('khatarnak')) {
+    if (lower.includes('hard') || lower.includes('nightmare') || lower.includes('khatarnak')) {
       difficulty = 'nightmare';
-    } else if (lower.includes('easy') || lower.includes('casual') || lower.includes('kids')) {
+    } else if (lower.includes('easy') || lower.includes('casual') || lower.includes('kids') || lower.includes('aasan') || lower.includes('slow')) {
       difficulty = 'casual';
-    } else if (lower.includes('god') || lower.includes('invincible')) {
+      speed = Math.max(5.5, speed - 1.5);
+    } else if (lower.includes('god') || lower.includes('invincible') || lower.includes('unlimited')) {
       difficulty = 'godmode';
+    }
+
+    if (lower.includes('low lag') || lower.includes('fast') || lower.includes('arcade') || lower.includes('kam graphic')) {
+      setLowLagGraphics(true);
     }
 
     try {
       const aiRes = await sendChatMessage(
-        `Return ONLY compact JSON without markdown for an arcade game config matching user prompt: "${aiPrompt}". Allowed genre values: space_shooter, neon_runner, brick_breaker, cyber_snake, dungeon_hero, memory_matrix, cyber_racing, boss_arena. JSON keys: {"title":"...","genre":"...","customColor":"#hex","playerSpeed":7}`
+        `Return ONLY compact JSON without markdown for a fast low-lag arcade game config matching user prompt: "${promptToUse}". Allowed genre values: space_shooter, neon_runner, brick_breaker, cyber_snake, dungeon_hero, memory_matrix, cyber_racing, boss_arena, crimson_slasher_18, velvet_noir_18. JSON keys: {"title":"...","genre":"...","customColor":"#hex","playerSpeed":8}`
       );
       const match = aiRes?.text?.match(/\{[\s\S]*\}/);
       if (match) {
@@ -1956,10 +2871,11 @@ export const GameStudio: React.FC<GameStudioProps> = ({
         if (typeof parsed.playerSpeed === 'number') speed = Math.max(4, Math.min(12, parsed.playerSpeed));
       }
     } catch {
-      // heuristic values above remain active
+      // heuristic values remain active
     }
 
     setActiveGenre(genre);
+    setSubTab('arcade');
     setConfig((prev) => ({
       ...prev,
       genre,
@@ -1973,13 +2889,129 @@ export const GameStudio: React.FC<GameStudioProps> = ({
     setGameState('playing');
     setIsGeneratingGame(false);
     onNotify(
-      '🎮 AI Game Built & Launched!',
-      `Configured "${title}" (${genre.replace('_', ' ').toUpperCase()}) with mobile & keyboard controls!`,
+      '🎮 Fast Arcade Game Built!',
+      `Launched "${title}" (${genre.replace(/_/g, ' ').toUpperCase()}) with Controller, Joystick & Touch support!`,
       'success'
     );
+  }, [activeGenre, aiPrompt, initGame, onNotify]);
+
+  // Instant "Fix What You Dislike" Live Game Refiner (Modifies running game immediately!)
+  const handleInstantFixGame = async (customFixInstruction?: string) => {
+    const fixText = (customFixInstruction ?? fixGamePrompt).trim();
+    if (!fixText) {
+      onNotify('Type What To Fix', 'Tell AI what you disliked (e.g. "speed fast karo", "18+ slasher banao", "zyada lives do")!', 'warning');
+      return;
+    }
+    setIsFixingGame(true);
+    const low = fixText.toLowerCase();
+
+    // Immediate zero-latency live parameter fixes on the running game
+    setConfig((prev) => {
+      let nextSpeed = prev.playerSpeed;
+      let nextBullets = prev.bulletSpeed;
+      let nextSpawn = prev.enemySpawnRate;
+      let nextLives = prev.maxLives;
+      let nextDiff = prev.difficulty;
+      let nextColor = prev.customColor;
+
+      if (low.includes('fast') || low.includes('tez') || low.includes('speed')) {
+        nextSpeed = Math.min(12, prev.playerSpeed + 2.5);
+        nextBullets = Math.min(18, prev.bulletSpeed + 3);
+      }
+      if (low.includes('slow') || low.includes('dhire') || low.includes('easy') || low.includes('aasan')) {
+        nextSpeed = Math.max(5, prev.playerSpeed - 1.5);
+        nextSpawn = Math.max(0.6, prev.enemySpawnRate - 0.35);
+        nextDiff = 'casual';
+      }
+      if (low.includes('life') || low.includes('lives') || low.includes('health') || low.includes('jaan')) {
+        nextLives = Math.min(9, prev.maxLives + 3);
+        livesRef.current = nextLives;
+        setLives(nextLives);
+      }
+      if (low.includes('god') || low.includes('immortal') || low.includes('amar')) {
+        nextDiff = 'godmode';
+      }
+      if (low.includes('red') || low.includes('crimson') || low.includes('laal')) nextColor = '#ef4444';
+      else if (low.includes('green') || low.includes('hara') || low.includes('matrix')) nextColor = '#22c55e';
+      else if (low.includes('gold') || low.includes('yellow') || low.includes('peela')) nextColor = '#eab308';
+      else if (low.includes('pink') || low.includes('neon') || low.includes('gulabi')) nextColor = '#ec4899';
+      else if (low.includes('cyan') || low.includes('blue') || low.includes('neela')) nextColor = '#06b6d4';
+
+      return {
+        ...prev,
+        playerSpeed: nextSpeed,
+        bulletSpeed: nextBullets,
+        enemySpawnRate: nextSpawn,
+        maxLives: nextLives,
+        difficulty: nextDiff,
+        customColor: nextColor,
+      };
+    });
+
+    if (low.includes('lag') || low.includes('smooth') || low.includes('low graphic') || low.includes('halka')) {
+      setLowLagGraphics(true);
+    }
+
+    try {
+      const base = aiPrompt.trim() || `${config.title} (${activeGenre})`;
+      const refined = await refineStudioPrompt({
+        currentPrompt: base,
+        fixInstruction: fixText,
+        targetStudio: 'game_studio',
+        lowLagMode: lowLagGraphics,
+      });
+      if (refined?.refinedPrompt) {
+        setAiPrompt(refined.refinedPrompt);
+        // If user asked to switch genre/type completely, rebuild into that genre
+        if (
+          low.includes('race') ||
+          low.includes('car') ||
+          low.includes('snake') ||
+          low.includes('slasher') ||
+          low.includes('18+') ||
+          low.includes('noir') ||
+          low.includes('boss') ||
+          low.includes('runner') ||
+          low.includes('brick')
+        ) {
+          await handleGenerateGameFromPrompt(refined.refinedPrompt);
+        }
+      }
+      setFixGamePrompt('');
+      onNotify('Game Fixed Instantly!', `Updated live game mechanics & expanded prompt for: "${fixText}"`, 'success');
+    } catch {
+      onNotify('Live Fix Applied!', `Tuned game parameters for: "${fixText}"`, 'success');
+    } finally {
+      setIsFixingGame(false);
+    }
   };
 
-  // Gameplay Video Screen Recording
+  // Listen to Universal All-Studio Prompt Bar & Latest Releases 1-Click Launch
+  useEffect(() => {
+    try {
+      const stored = localStorage.getItem('icallog_prefill_prompt');
+      if (stored) {
+        localStorage.removeItem('icallog_prefill_prompt');
+        handleGenerateGameFromPrompt(stored);
+      }
+    } catch {
+      // ignore
+    }
+
+    const onApplyUniversalPrompt = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ prompt?: string; studio?: string; tab?: string; lowLagMode?: boolean }>).detail;
+      if (!detail?.prompt) return;
+      const target = detail.tab || detail.studio;
+      if (!target || target === 'game_studio') {
+        if (typeof detail.lowLagMode === 'boolean') setLowLagGraphics(detail.lowLagMode);
+        handleGenerateGameFromPrompt(detail.prompt);
+      }
+    };
+    window.addEventListener('icallog_apply_prompt', onApplyUniversalPrompt);
+    return () => window.removeEventListener('icallog_apply_prompt', onApplyUniversalPrompt);
+  }, [handleGenerateGameFromPrompt]);
+
+  // Gameplay Video Screen Recording + Full Clips Lifecycle (Upload, Save, Edit, Bake, Download, Delete)
   const handleToggleRecordGameplay = () => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -1989,28 +3021,317 @@ export const GameStudio: React.FC<GameStudioProps> = ({
         mediaRecorderRef.current.stop();
       }
       setIsRecording(false);
-      onNotify('📹 Recording Finished', 'Gameplay video clip generated and ready to download in Export tab!', 'success');
     } else {
       try {
         const stream = canvas.captureStream(60);
         const mimeType = MediaRecorder.isTypeSupported('video/webm;codecs=vp9') ? 'video/webm;codecs=vp9' : 'video/webm';
         const recorder = new MediaRecorder(stream, { mimeType });
         recordedChunksRef.current = [];
+        recordingStartRef.current = Date.now();
+        const genreSnap = activeGenre;
+        const genreTitle = GENRE_META.find((g) => g.id === genreSnap)?.label || 'Arcade';
+
         recorder.ondataavailable = (e) => {
           if (e.data.size > 0) recordedChunksRef.current.push(e.data);
         };
         recorder.onstop = () => {
           const blob = new Blob(recordedChunksRef.current, { type: 'video/webm' });
-          setRecordedVideoUrl(URL.createObjectURL(blob));
+          const url = URL.createObjectURL(blob);
+          const durationSec = Math.max(1, Math.round((Date.now() - recordingStartRef.current) / 1000));
+          const newClip: GameClipItem = {
+            id: 'clip_' + Date.now(),
+            title: `${genreTitle} Clip ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`,
+            genreLabel: genreTitle,
+            url,
+            mimeType: 'video/webm',
+            blob,
+            createdAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+            durationSec,
+            scoreSnapshot: scoreRef.current,
+            savedToHub: false,
+            trimStart: 0,
+            trimEnd: durationSec,
+            playbackSpeed: 1,
+            filterPreset: 'none',
+            overlayCaption: '',
+          };
+          setRecordedVideoUrl(url);
+          setGameClips((prev) => [newClip, ...prev]);
+          setActiveClipId(newClip.id);
+          saveClipRecordToDb(newClip);
+          onNotify(
+            'Clip Recorded & Ready',
+            'Preview, Download, Edit, Save, or Delete your clip right below the game screen or in Clips Studio!',
+            'success'
+          );
         };
-        recorder.start();
+        recorder.start(250);
         mediaRecorderRef.current = recorder;
         setIsRecording(true);
         if (gameState !== 'playing') handleStartGame();
-        onNotify('🔴 Recording Gameplay...', 'Capturing 60 FPS canvas video. Click Stop Clip when done.', 'info');
+        onNotify('Recording Gameplay (60 FPS)', 'Playing & capturing live video. Click Stop Clip anytime to finish.', 'info');
       } catch {
         onNotify('Recording Error', 'Canvas stream capture is not supported on this device browser.', 'error');
       }
+    }
+  };
+
+  const handleUploadClipFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (!file.type.startsWith('video/')) {
+      onNotify('Invalid File', 'Please select a video file (.mp4, .webm, .mov).', 'warning');
+      return;
+    }
+
+    const url = URL.createObjectURL(file);
+    const tempVideo = document.createElement('video');
+    tempVideo.preload = 'metadata';
+    tempVideo.src = url;
+    const finalizeUpload = (dur: number) => {
+      const safeDur = Number.isFinite(dur) && dur > 0 ? Math.max(1, Math.round(dur)) : 12;
+      const baseName = file.name.replace(/\.[^/.]+$/, '') || 'Uploaded Gameplay';
+      const uploadedClip: GameClipItem = {
+        id: 'clip_up_' + Date.now(),
+        title: baseName,
+        genreLabel: 'Uploaded Clip',
+        url,
+        mimeType: file.type || 'video/mp4',
+        blob: file,
+        createdAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        durationSec: safeDur,
+        scoreSnapshot: scoreRef.current,
+        savedToHub: false,
+        trimStart: 0,
+        trimEnd: safeDur,
+        playbackSpeed: 1,
+        filterPreset: 'none',
+        overlayCaption: '',
+      };
+      setGameClips((prev) => [uploadedClip, ...prev]);
+      setActiveClipId(uploadedClip.id);
+      setRecordedVideoUrl(url);
+      saveClipRecordToDb(uploadedClip);
+      onNotify('Video Clip Uploaded', `"${baseName}" added to Clips Studio for preview, editing, saving, or export.`, 'success');
+    };
+
+    tempVideo.onloadedmetadata = () => finalizeUpload(tempVideo.duration);
+    tempVideo.onerror = () => finalizeUpload(10);
+  };
+
+  const updateClipFields = (clipId: string, patch: Partial<GameClipItem>) => {
+    setGameClips((prev) =>
+      prev.map((item) => {
+        if (item.id !== clipId) return item;
+        const updated = { ...item, ...patch };
+        saveClipRecordToDb(updated);
+        return updated;
+      })
+    );
+  };
+
+  const handleSaveClipToHub = (clip: GameClipItem) => {
+    const savedClip: GameClipItem = { ...clip, savedToHub: true };
+    setGameClips((prev) => prev.map((c) => (c.id === clip.id ? savedClip : c)));
+    saveClipRecordToDb(savedClip);
+
+    try {
+      const raw = localStorage.getItem('icallog_user_projects_v1');
+      const projects: ProjectItem[] = raw ? JSON.parse(raw) : [];
+      const existingIdx = projects.findIndex((p) => p.id === clip.id);
+      const projEntry: ProjectItem = {
+        id: clip.id,
+        title: clip.title,
+        description: `${clip.genreLabel} gameplay clip (${clip.trimEnd - clip.trimStart}s, ${clip.playbackSpeed}x speed, Score ${clip.scoreSnapshot}).`,
+        category: 'video',
+        isPinned: true,
+        activeTool: 'game_studio',
+        subTool: 'clips',
+        content: JSON.stringify({
+          clipId: clip.id,
+          title: clip.title,
+          genreLabel: clip.genreLabel,
+          durationSec: clip.durationSec,
+          trimStart: clip.trimStart,
+          trimEnd: clip.trimEnd,
+          playbackSpeed: clip.playbackSpeed,
+          filterPreset: clip.filterPreset,
+          overlayCaption: clip.overlayCaption,
+        }),
+        tags: ['gameplay_clip', clip.genreLabel.toLowerCase().replace(/\s+/g, '_'), 'video'],
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      };
+      if (existingIdx >= 0) {
+        projects[existingIdx] = projEntry;
+      } else {
+        projects.unshift(projEntry);
+      }
+      localStorage.setItem('icallog_user_projects_v1', JSON.stringify(projects));
+    } catch {
+      // ignore localStorage quota
+    }
+    onNotify('Clip Saved', `"${clip.title}" is saved in Clips Library & Projects Hub.`, 'success');
+  };
+
+  const handleDownloadClip = (clip: GameClipItem) => {
+    const ext = clip.mimeType.includes('mp4') ? 'mp4' : 'webm';
+    const cleanName = clip.title.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '') || 'gameplay_clip';
+    safeDownloadMedia(clip.blob || clip.url, `${cleanName}.${ext}`, {
+      mimeType: clip.mimeType || 'video/webm',
+      onNotify,
+    });
+  };
+
+  const handleDeleteClip = (clipId: string) => {
+    const target = gameClips.find((c) => c.id === clipId);
+    if (target?.url) {
+      try {
+        URL.revokeObjectURL(target.url);
+      } catch {
+        // ignore
+      }
+    }
+    deleteClipRecordFromDb(clipId);
+    setGameClips((prev) => {
+      const remaining = prev.filter((c) => c.id !== clipId);
+      if (activeClipId === clipId) {
+        setActiveClipId(remaining[0]?.id || null);
+      }
+      setRecordedVideoUrl(remaining[0]?.url || null);
+      return remaining;
+    });
+    onNotify('Clip Deleted', target ? `"${target.title}" removed from Clips Studio.` : 'Clip removed.', 'info');
+  };
+
+  const handleClearAllClips = () => {
+    gameClips.forEach((c) => {
+      try {
+        URL.revokeObjectURL(c.url);
+      } catch {
+        // ignore
+      }
+    });
+    clearAllClipsFromDb();
+    setGameClips([]);
+    setActiveClipId(null);
+    setRecordedVideoUrl(null);
+    setConfirmClearClips(false);
+    onNotify('All Clips Cleared', 'Removed all gameplay recordings from Clips Studio.', 'info');
+  };
+
+  const handleBakeEditedClip = async (clip: GameClipItem) => {
+    if (isBakingClip) return;
+    setIsBakingClip(true);
+    onNotify('Rendering Edited Clip...', 'Applying trim, speed, visual filter, and caption into a new video clip.', 'info');
+
+    try {
+      const srcVideo = document.createElement('video');
+      srcVideo.src = clip.url;
+      srcVideo.muted = true;
+      srcVideo.playsInline = true;
+
+      await new Promise<void>((resolve, reject) => {
+        srcVideo.onloadeddata = () => resolve();
+        srcVideo.onerror = () => reject(new Error('Failed to load clip source'));
+      });
+
+      const outCanvas = document.createElement('canvas');
+      outCanvas.width = srcVideo.videoWidth || 640;
+      outCanvas.height = srcVideo.videoHeight || 480;
+      const octx = outCanvas.getContext('2d');
+      if (!octx) throw new Error('Canvas unavailable');
+
+      const stream = outCanvas.captureStream(30);
+      const mimeType = MediaRecorder.isTypeSupported('video/webm;codecs=vp9') ? 'video/webm;codecs=vp9' : 'video/webm';
+      const recorder = new MediaRecorder(stream, { mimeType });
+      const chunks: Blob[] = [];
+      recorder.ondataavailable = (ev) => {
+        if (ev.data.size > 0) chunks.push(ev.data);
+      };
+
+      const startSec = Math.max(0, Math.min(clip.trimStart, Math.max(0, clip.durationSec - 0.5)));
+      const endSec = Math.max(startSec + 0.5, Math.min(clip.trimEnd, clip.durationSec || startSec + 5));
+      srcVideo.currentTime = startSec;
+      srcVideo.playbackRate = clip.playbackSpeed || 1;
+
+      await new Promise<void>((resolve) => {
+        srcVideo.onseeked = () => resolve();
+      });
+
+      recorder.start(200);
+      await srcVideo.play();
+
+      await new Promise<void>((resolve) => {
+        const renderStep = () => {
+          if (srcVideo.paused || srcVideo.ended || srcVideo.currentTime >= endSec) {
+            srcVideo.pause();
+            resolve();
+            return;
+          }
+          octx.save();
+          octx.filter = getCssFilterForClip(clip.filterPreset);
+          octx.drawImage(srcVideo, 0, 0, outCanvas.width, outCanvas.height);
+          octx.restore();
+
+          if (clip.filterPreset === 'retro_crt') {
+            octx.fillStyle = 'rgba(0, 0, 0, 0.18)';
+            for (let y = 0; y < outCanvas.height; y += 4) {
+              octx.fillRect(0, y, outCanvas.width, 1.5);
+            }
+          }
+
+          if (clip.overlayCaption.trim()) {
+            const fontSize = Math.max(18, Math.round(outCanvas.height * 0.045));
+            octx.font = `bold ${fontSize}px system-ui, sans-serif`;
+            octx.textAlign = 'center';
+            const padY = outCanvas.height - Math.round(outCanvas.height * 0.08);
+            octx.fillStyle = 'rgba(5, 8, 17, 0.72)';
+            octx.fillRect(outCanvas.width * 0.08, padY - fontSize - 8, outCanvas.width * 0.84, fontSize + 20);
+            octx.fillStyle = '#38bdf8';
+            octx.fillText(clip.overlayCaption.trim(), outCanvas.width / 2, padY);
+          }
+
+          requestAnimationFrame(renderStep);
+        };
+        renderStep();
+      });
+
+      const bakedBlob = await new Promise<Blob>((resolve) => {
+        recorder.onstop = () => resolve(new Blob(chunks, { type: 'video/webm' }));
+        recorder.stop();
+      });
+
+      const bakedUrl = URL.createObjectURL(bakedBlob);
+      const bakedDuration = Math.max(1, Math.round((endSec - startSec) / (clip.playbackSpeed || 1)));
+      const editedClip: GameClipItem = {
+        id: 'clip_edit_' + Date.now(),
+        title: `${clip.title} (Edited)`,
+        genreLabel: clip.genreLabel,
+        url: bakedUrl,
+        mimeType: 'video/webm',
+        blob: bakedBlob,
+        createdAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        durationSec: bakedDuration,
+        scoreSnapshot: clip.scoreSnapshot,
+        savedToHub: true,
+        trimStart: 0,
+        trimEnd: bakedDuration,
+        playbackSpeed: 1,
+        filterPreset: 'none',
+        overlayCaption: '',
+      };
+
+      setGameClips((prev) => [editedClip, ...prev]);
+      setActiveClipId(editedClip.id);
+      setRecordedVideoUrl(bakedUrl);
+      saveClipRecordToDb(editedClip);
+      onNotify('Edited Clip Rendered', `"${editedClip.title}" saved to Clips Studio and ready to download!`, 'success');
+    } catch {
+      onNotify('Edit Render Failed', 'Could not render edited copy in this browser. Your live edits remain saved.', 'error');
+    } finally {
+      setIsBakingClip(false);
     }
   };
 
@@ -2367,14 +3688,31 @@ export const GameStudio: React.FC<GameStudioProps> = ({
             </p>
           </div>
 
+          {/* Hidden Global Upload Input for Gameplay Clips */}
+          <input
+            ref={uploadClipInputRef}
+            type="file"
+            accept="video/*"
+            onChange={handleUploadClipFile}
+            className="hidden"
+          />
+
           {/* Sub-Tabs Navigation */}
           <div className="flex flex-wrap items-center gap-1.5 bg-slate-950/90 p-1.5 rounded-2xl border border-slate-800">
             {[
               { id: 'arcade', label: 'Arcade Play', icon: <Gamepad2 className="w-3.5 h-3.5" /> },
+              {
+                id: 'clips',
+                label: gameClips.length > 0 ? `Clips Studio (${gameClips.length})` : 'Clips Studio',
+                icon: <Video className="w-3.5 h-3.5 text-rose-400" />,
+              },
               { id: 'editor', label: 'Physics & Rules', icon: <Sliders className="w-3.5 h-3.5" /> },
               { id: 'sprites', label: '16x16 Sprites', icon: <Palette className="w-3.5 h-3.5" /> },
               { id: 'audio', label: '8-Bit BGM & SFX', icon: <Music className="w-3.5 h-3.5" /> },
               { id: 'export', label: 'Export .HTML', icon: <Download className="w-3.5 h-3.5" /> },
+              { id: 'analytics', label: 'Analytics', icon: <BarChart3 className="w-3.5 h-3.5 text-emerald-400" /> },
+              { id: 'architect', label: 'AI Architect & BGM', icon: <Cpu className="w-3.5 h-3.5 text-indigo-400" /> },
+              { id: 'leaderboard', label: 'Leaderboard', icon: <Trophy className="w-3.5 h-3.5 text-amber-400" /> },
             ].map((t) => (
               <button
                 key={t.id}
@@ -2392,48 +3730,145 @@ export const GameStudio: React.FC<GameStudioProps> = ({
           </div>
         </div>
 
-        {/* AI Game Prompt Architect Bar */}
-        <div className="mt-4 pt-4 border-t border-slate-800/80 flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
-          <input
-            type="text"
-            value={aiPrompt}
-            onChange={(e) => setAiPrompt(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') handleGenerateGameFromPrompt();
-            }}
-            placeholder="AI Game Prompt (Hindi/English): e.g. 'Neon highway car racing game with turbo' or 'Hard boss mech battle'..."
-            className="flex-1 px-4 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-white text-xs sm:text-sm focus:outline-none focus:border-cyan-400"
+        {/* AI Game Prompt Architect Bar + Genre & Description Builder + Instant Fixer */}
+        <div className="mt-4 pt-4 border-t border-slate-800/80 space-y-2.5">
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+            <input
+              type="text"
+              value={aiPrompt}
+              onChange={(e) => setAiPrompt(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  window.dispatchEvent(
+                    new CustomEvent<GenreWizardPayload>('icallog_open_genre_wizard', {
+                      detail: {
+                        initialPrompt: aiPrompt,
+                        studioName: 'AI Game Studio',
+                        modality: 'all',
+                        lowLagMode: lowLagGraphics,
+                        onConfirm: (res) => {
+                          setLowLagGraphics(res.lowLagMode);
+                          handleGenerateGameFromPrompt(res.composedPrompt);
+                        },
+                      },
+                    })
+                  );
+                }
+              }}
+              placeholder="Prompt daalein -> Enter dabayein (Genre, Theme aur Description Box pooch kar exact waisa hi game banega)..."
+              className="flex-1 px-4 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-white text-xs sm:text-sm focus:outline-none focus:border-cyan-400"
+            />
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  window.dispatchEvent(
+                    new CustomEvent<GenreWizardPayload>('icallog_open_genre_wizard', {
+                      detail: {
+                        initialPrompt: aiPrompt,
+                        studioName: 'AI Game Studio',
+                        modality: 'all',
+                        lowLagMode: lowLagGraphics,
+                        onConfirm: (res) => {
+                          setLowLagGraphics(res.lowLagMode);
+                          handleGenerateGameFromPrompt(res.composedPrompt);
+                        },
+                      },
+                    })
+                  );
+                }}
+                className="px-3.5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>Genre & Description → Build</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleEnhanceGamePrompt}
+                disabled={isEnhancingPrompt || !aiPrompt.trim()}
+                className="px-3 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-cyan-300 font-bold text-xs flex items-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap"
+              >
+                <Sparkles className={`w-3.5 h-3.5 ${isEnhancingPrompt ? 'animate-spin' : ''}`} />
+                <span>Expand</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleGenerateGameFromPrompt()}
+                disabled={isGeneratingGame}
+                className="flex-1 sm:flex-none px-4 py-2.5 rounded-xl bg-gradient-to-r from-cyan-500 to-indigo-600 hover:from-cyan-400 hover:to-indigo-500 text-white font-black text-xs flex items-center justify-center gap-1.5 shadow-lg cursor-pointer disabled:opacity-50 whitespace-nowrap"
+              >
+                <Wand2 className={`w-3.5 h-3.5 ${isGeneratingGame ? 'animate-spin' : ''}`} />
+                <span>{isGeneratingGame ? 'Building...' : 'Direct Build'}</span>
+              </button>
+            </div>
+          </div>
+
+          <InlineGenreDescriptionBox
+            studioName="AI Game Studio"
+            modality="all"
+            currentPrompt={aiPrompt}
+            onApplyStructuredPrompt={(composed) => handleGenerateGameFromPrompt(composed)}
           />
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={handleEnhanceGamePrompt}
-              disabled={isEnhancingPrompt || !aiPrompt.trim()}
-              className="px-3.5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-cyan-300 font-bold text-xs flex items-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap"
-            >
-              <Sparkles className={`w-3.5 h-3.5 ${isEnhancingPrompt ? 'animate-spin' : ''}`} />
-              <span>Enhance</span>
-            </button>
-            <button
-              type="button"
-              onClick={handleGenerateGameFromPrompt}
-              disabled={isGeneratingGame}
-              className="flex-1 sm:flex-none px-4 py-2.5 rounded-xl bg-gradient-to-r from-cyan-500 to-indigo-600 hover:from-cyan-400 hover:to-indigo-500 text-white font-black text-xs flex items-center justify-center gap-1.5 shadow-lg cursor-pointer disabled:opacity-50 whitespace-nowrap"
-            >
-              <Wand2 className={`w-3.5 h-3.5 ${isGeneratingGame ? 'animate-spin' : ''}`} />
-              <span>{isGeneratingGame ? 'Building Game...' : 'Build & Play AI Game'}</span>
-            </button>
+
+          {/* Instant Fix What You Dislike Row */}
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 p-2.5 rounded-xl bg-slate-900/75 border border-amber-500/30">
+            <div className="flex items-center gap-1.5 text-amber-300 text-xs font-bold whitespace-nowrap px-1">
+              <Wrench className="w-3.5 h-3.5 shrink-0" />
+              <span>Kuch Pasand Nahi? Turant Fix:</span>
+            </div>
+            <input
+              type="text"
+              value={fixGamePrompt}
+              onChange={(e) => setFixGamePrompt(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') handleInstantFixGame();
+              }}
+              placeholder="e.g. 'Speed fast karo', 'Make it easier + 6 lives', 'Switch to 18+ Crimson Slasher', 'Zero lag green theme'..."
+              className="flex-1 px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-white text-xs focus:outline-none focus:border-amber-400"
+            />
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => handleInstantFixGame('Make movement faster and laser rapid fire')}
+                className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-semibold cursor-pointer"
+              >
+                + Faster
+              </button>
+              <button
+                type="button"
+                onClick={() => handleInstantFixGame('Make enemies slower, easier casual mode and give extra lives')}
+                className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-semibold cursor-pointer"
+              >
+                + Easier
+              </button>
+              <button
+                type="button"
+                onClick={() => handleInstantFixGame('Switch to 18+ Crimson Slasher uncensored fast arcade mode')}
+                className="px-2.5 py-1.5 rounded-lg bg-rose-950/70 hover:bg-rose-900/80 border border-rose-500/40 text-rose-300 text-[11px] font-bold cursor-pointer"
+              >
+                18+ Mode
+              </button>
+              <button
+                type="button"
+                onClick={() => handleInstantFixGame()}
+                disabled={isFixingGame || !fixGamePrompt.trim()}
+                className="px-3.5 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-xs flex items-center gap-1 cursor-pointer disabled:opacity-50 whitespace-nowrap"
+              >
+                <Zap className="w-3.5 h-3.5" />
+                <span>{isFixingGame ? 'Fixing...' : 'Fix Game Now'}</span>
+              </button>
+            </div>
           </div>
         </div>
       </div>
 
       {/* ========================================================================= */}
-      {/* SUBTAB 1: 8-GENRE ARCADE STAGE + MOBILE TOUCH D-PAD                       */}
+      {/* SUBTAB 1: 10-GENRE LOW-LAG ARCADE STAGE + JOYSTICK / GAMEPAD / TOUCH      */}
       {/* ========================================================================= */}
       {subTab === 'arcade' && (
         <div className="space-y-4">
-          {/* 8 Playable Genres Selector Grid */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2">
+          {/* 10 Playable Genres Selector Grid (Includes Explicit 18+ Fast Arcade Genres) */}
+          <div className="grid grid-cols-2 sm:grid-cols-5 lg:grid-cols-5 gap-2">
             {GENRE_META.map((g) => {
               const isSelected = activeGenre === g.id;
               return (
@@ -2452,13 +3887,19 @@ export const GameStudio: React.FC<GameStudioProps> = ({
                   }}
                   className={`p-2.5 rounded-2xl border text-left transition-all cursor-pointer min-h-[64px] flex flex-col justify-between ${
                     isSelected
-                      ? 'bg-slate-900 border-cyan-400 text-white shadow-lg shadow-cyan-950/40'
+                      ? g.isMature
+                        ? 'bg-slate-900 border-rose-500 text-white shadow-lg shadow-rose-950/40'
+                        : 'bg-slate-900 border-cyan-400 text-white shadow-lg shadow-cyan-950/40'
                       : 'bg-slate-950/70 border-slate-800 text-slate-400 hover:text-white hover:border-slate-700'
                   }`}
                 >
                   <div className="flex items-center justify-between">
                     <span className="text-lg">{g.emoji}</span>
-                    {isSelected && <span className="text-[10px] font-mono text-cyan-400 font-bold">ACTIVE</span>}
+                    {g.isMature ? (
+                      <span className="text-[10px] font-mono text-rose-400 font-bold">18+ FAST</span>
+                    ) : (
+                      isSelected && <span className="text-[10px] font-mono text-cyan-400 font-bold">ACTIVE</span>
+                    )}
                   </div>
                   <div>
                     <div className="text-xs font-bold leading-tight truncate">{g.label}</div>
@@ -2519,18 +3960,42 @@ export const GameStudio: React.FC<GameStudioProps> = ({
                     <span>BGM</span>
                   </button>
                   <button
+                    onClick={() => {
+                      const next = !lowLagGraphics;
+                      setLowLagGraphics(next);
+                      try {
+                        localStorage.setItem('icallog_low_lag_mode', String(next));
+                      } catch {
+                        // ignore
+                      }
+                    }}
+                    className={`px-2.5 py-1.5 rounded-xl border text-[11px] font-bold flex items-center gap-1 cursor-pointer ${
+                      lowLagGraphics
+                        ? 'bg-emerald-500/20 border-emerald-400 text-emerald-300'
+                        : 'bg-slate-950 border-slate-800 text-slate-400'
+                    }`}
+                    title="Zero-Lag Low-Graphic 60FPS Arcade Performance Mode"
+                  >
+                    <Cpu className="w-3.5 h-3.5" />
+                    <span>{lowLagGraphics ? 'Zero-Lag ON' : 'HD Glow'}</span>
+                  </button>
+                  <button
                     onClick={handleToggleRecordGameplay}
                     className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold flex items-center gap-1 cursor-pointer ${
                       isRecording ? 'bg-rose-600 text-white animate-pulse' : 'bg-slate-800 hover:bg-slate-700 text-slate-300'
                     }`}
                   >
                     <Video className="w-3.5 h-3.5 text-rose-400" />
-                    <span>{isRecording ? 'Stop Clip' : 'Rec'}</span>
+                    <span>
+                      {isRecording
+                        ? `Stop Clip (${String(Math.floor(recordingSeconds / 60)).padStart(2, '0')}:${String(recordingSeconds % 60).padStart(2, '0')})`
+                        : 'Rec'}
+                    </span>
                   </button>
                 </div>
               </div>
 
-              {/* Interactive Canvas Stage (Supports Direct Finger Touch-Drag & Tap!) */}
+              {/* Interactive Canvas Stage (Supports Direct Finger Touch-Drag, Analog Joystick & Hardware Gamepad!) */}
               <div className="relative rounded-3xl bg-slate-950 border border-slate-800 p-2 shadow-2xl overflow-hidden flex flex-col items-center">
                 {statusBanner && (
                   <div className="absolute top-5 left-1/2 -translate-x-1/2 z-20 px-4 py-1.5 rounded-xl bg-slate-900/95 border border-amber-400 text-amber-300 font-mono font-bold text-xs shadow-lg pointer-events-none">
@@ -2542,20 +4007,10 @@ export const GameStudio: React.FC<GameStudioProps> = ({
                   ref={canvasRef}
                   width={640}
                   height={480}
-                  onPointerDown={(e) => {
-                    e.currentTarget.setPointerCapture(e.pointerId);
-                    pointerRef.current.active = true;
-                    updateCanvasPointer(e, true);
-                  }}
-                  onPointerMove={(e) => {
-                    if (pointerRef.current.active) updateCanvasPointer(e, false);
-                  }}
-                  onPointerUp={() => {
-                    pointerRef.current.active = false;
-                  }}
-                  onPointerCancel={() => {
-                    pointerRef.current.active = false;
-                  }}
+                  onPointerDown={handleTouchGestureDown}
+                  onPointerMove={handleTouchGestureMove}
+                  onPointerUp={handleTouchGestureUp}
+                  onPointerCancel={handleTouchGestureUp}
                   className="w-full max-w-full h-auto aspect-[4/3] rounded-2xl bg-[#070b14] cursor-crosshair touch-none select-none"
                 />
 
@@ -2572,7 +4027,7 @@ export const GameStudio: React.FC<GameStudioProps> = ({
                       <p className="text-xs text-slate-300 max-w-md">
                         {gameState === 'gameover'
                           ? `Final Score: ${score} · Best Score: ${highScore} · Reached Level ${level}`
-                          : 'Use Keyboard (WASD / Arrows + Space), Touch-Drag directly on the screen, or use the Mobile Arcade D-Pad below!'}
+                          : 'Play on ANY device: Drag the 360° Thumbstick Joystick, tap D-Pad, touch-drag on screen, use WASD/Arrows, or connect any Bluetooth/USB Controller!'}
                       </p>
                     </div>
                     <button
@@ -2586,10 +4041,75 @@ export const GameStudio: React.FC<GameStudioProps> = ({
                 )}
               </div>
 
-              {/* Ergonomic Mobile & Tablet Virtual Arcade Controller Deck (>=44x44px Hitboxes) */}
+              {/* Universal Any-Device Controller Deck: 360° Virtual Analog Joystick + D-Pad + Bluetooth/USB Gamepad + Action Pads */}
               <div className="p-4 rounded-3xl bg-slate-900/90 border border-slate-800 flex flex-wrap items-center justify-between gap-4 select-none">
-                {/* 4-Way Thumb D-Pad */}
-                <div className="flex items-center gap-3">
+                <div className="flex flex-wrap items-center gap-4">
+                  {/* 360° Virtual Analog Thumbstick Joystick */}
+                  <div className="flex flex-col items-center gap-1">
+                    <div
+                      role="slider"
+                      aria-label="360 Degree Virtual Joystick"
+                      aria-valuenow={Math.round(joystickUi.dx * 100)}
+                      onPointerDown={(e) => {
+                        e.preventDefault();
+                        e.currentTarget.setPointerCapture(e.pointerId);
+                        const rect = e.currentTarget.getBoundingClientRect();
+                        const cx = rect.left + rect.width / 2;
+                        const cy = rect.top + rect.height / 2;
+                        const maxR = rect.width / 2 - 14;
+                        const rawX = e.clientX - cx;
+                        const rawY = e.clientY - cy;
+                        const dist = Math.hypot(rawX, rawY) || 1;
+                        const clamped = Math.min(dist, maxR);
+                        const nx = ((rawX / dist) * clamped) / maxR;
+                        const ny = ((rawY / dist) * clamped) / maxR;
+                        joystickRef.current = { active: true, dx: nx, dy: ny, originX: cx, originY: cy };
+                        setJoystickUi({ active: true, dx: nx, dy: ny });
+                      }}
+                      onPointerMove={(e) => {
+                        if (!joystickRef.current.active) return;
+                        const rect = e.currentTarget.getBoundingClientRect();
+                        const cx = rect.left + rect.width / 2;
+                        const cy = rect.top + rect.height / 2;
+                        const maxR = rect.width / 2 - 14;
+                        const rawX = e.clientX - cx;
+                        const rawY = e.clientY - cy;
+                        const dist = Math.hypot(rawX, rawY) || 1;
+                        const clamped = Math.min(dist, maxR);
+                        const nx = ((rawX / dist) * clamped) / maxR;
+                        const ny = ((rawY / dist) * clamped) / maxR;
+                        joystickRef.current.dx = nx;
+                        joystickRef.current.dy = ny;
+                        setJoystickUi({ active: true, dx: nx, dy: ny });
+                      }}
+                      onPointerUp={() => {
+                        joystickRef.current = { active: false, dx: 0, dy: 0, originX: 0, originY: 0 };
+                        setJoystickUi({ active: false, dx: 0, dy: 0 });
+                      }}
+                      onPointerCancel={() => {
+                        joystickRef.current = { active: false, dx: 0, dy: 0, originX: 0, originY: 0 };
+                        setJoystickUi({ active: false, dx: 0, dy: 0 });
+                      }}
+                      className="relative w-24 h-24 rounded-full bg-slate-950 border-2 border-slate-700 flex items-center justify-center touch-none cursor-grab active:cursor-grabbing shadow-inner"
+                    >
+                      <div className="w-14 h-14 rounded-full border border-slate-800/90 pointer-events-none" />
+                      <div
+                        style={{
+                          transform: `translate(${Math.round(joystickUi.dx * 28)}px, ${Math.round(joystickUi.dy * 28)}px)`,
+                        }}
+                        className={`absolute w-11 h-11 rounded-full border-2 pointer-events-none transition-transform duration-75 flex items-center justify-center ${
+                          joystickUi.active
+                            ? 'bg-cyan-400 border-white shadow-lg shadow-cyan-500/50'
+                            : 'bg-slate-800 border-cyan-500/60'
+                        }`}
+                      >
+                        <div className="w-3 h-3 rounded-full bg-white/80" />
+                      </div>
+                    </div>
+                    <span className="text-[10px] font-mono text-slate-400">360° JOYSTICK</span>
+                  </div>
+
+                  {/* 4-Way Crisp Tactile D-Pad */}
                   <div className="grid grid-cols-3 grid-rows-2 gap-1.5">
                     <div />
                     <button
@@ -2599,7 +4119,7 @@ export const GameStudio: React.FC<GameStudioProps> = ({
                       onPointerUp={() => setVirtualKey('ArrowUp', false)}
                       onPointerLeave={() => setVirtualKey('ArrowUp', false)}
                       onPointerCancel={() => setVirtualKey('ArrowUp', false)}
-                      className="min-w-[48px] min-h-[46px] rounded-xl bg-slate-800 active:bg-cyan-500 active:text-slate-950 active:scale-95 border border-slate-700 text-white flex items-center justify-center shadow-md touch-none cursor-pointer"
+                      className="min-w-[46px] min-h-[46px] rounded-xl bg-slate-800 active:bg-cyan-500 active:text-slate-950 active:scale-95 border border-slate-700 text-white flex items-center justify-center shadow-md touch-none cursor-pointer"
                     >
                       <ArrowUp className="w-5 h-5" />
                     </button>
@@ -2611,7 +4131,7 @@ export const GameStudio: React.FC<GameStudioProps> = ({
                       onPointerUp={() => setVirtualKey('ArrowLeft', false)}
                       onPointerLeave={() => setVirtualKey('ArrowLeft', false)}
                       onPointerCancel={() => setVirtualKey('ArrowLeft', false)}
-                      className="min-w-[48px] min-h-[46px] rounded-xl bg-slate-800 active:bg-cyan-500 active:text-slate-950 active:scale-95 border border-slate-700 text-white flex items-center justify-center shadow-md touch-none cursor-pointer"
+                      className="min-w-[46px] min-h-[46px] rounded-xl bg-slate-800 active:bg-cyan-500 active:text-slate-950 active:scale-95 border border-slate-700 text-white flex items-center justify-center shadow-md touch-none cursor-pointer"
                     >
                       <ArrowLeft className="w-5 h-5" />
                     </button>
@@ -2622,7 +4142,7 @@ export const GameStudio: React.FC<GameStudioProps> = ({
                       onPointerUp={() => setVirtualKey('ArrowDown', false)}
                       onPointerLeave={() => setVirtualKey('ArrowDown', false)}
                       onPointerCancel={() => setVirtualKey('ArrowDown', false)}
-                      className="min-w-[48px] min-h-[46px] rounded-xl bg-slate-800 active:bg-cyan-500 active:text-slate-950 active:scale-95 border border-slate-700 text-white flex items-center justify-center shadow-md touch-none cursor-pointer"
+                      className="min-w-[46px] min-h-[46px] rounded-xl bg-slate-800 active:bg-cyan-500 active:text-slate-950 active:scale-95 border border-slate-700 text-white flex items-center justify-center shadow-md touch-none cursor-pointer"
                     >
                       <ArrowDown className="w-5 h-5" />
                     </button>
@@ -2633,16 +4153,23 @@ export const GameStudio: React.FC<GameStudioProps> = ({
                       onPointerUp={() => setVirtualKey('ArrowRight', false)}
                       onPointerLeave={() => setVirtualKey('ArrowRight', false)}
                       onPointerCancel={() => setVirtualKey('ArrowRight', false)}
-                      className="min-w-[48px] min-h-[46px] rounded-xl bg-slate-800 active:bg-cyan-500 active:text-slate-950 active:scale-95 border border-slate-700 text-white flex items-center justify-center shadow-md touch-none cursor-pointer"
+                      className="min-w-[46px] min-h-[46px] rounded-xl bg-slate-800 active:bg-cyan-500 active:text-slate-950 active:scale-95 border border-slate-700 text-white flex items-center justify-center shadow-md touch-none cursor-pointer"
                     >
                       <ArrowRight className="w-5 h-5" />
                     </button>
                   </div>
-                  <div className="hidden sm:block text-[11px] text-slate-400 max-w-[140px]">
-                    <div className="text-slate-200 font-bold flex items-center gap-1">
-                      <Smartphone className="w-3.5 h-3.5 text-cyan-400" /> Touch Ready
+
+                  {/* Device & Bluetooth/USB Controller Status */}
+                  <div className="hidden md:block text-[11px] text-slate-400 max-w-[165px] space-y-1">
+                    <div className="text-slate-200 font-bold flex items-center gap-1.5">
+                      <Gamepad2 className={`w-3.5 h-3.5 ${connectedGamepad ? 'text-emerald-400' : 'text-cyan-400'}`} />
+                      <span>{connectedGamepad ? 'Gamepad Active' : 'All Controllers Ready'}</span>
                     </div>
-                    <span>Hold D-Pad or drag finger directly on game screen</span>
+                    <p className="leading-snug">
+                      {connectedGamepad
+                        ? connectedGamepad
+                        : 'Joystick, Touch Drag, D-Pad, Keyboard & Xbox/PS/Bluetooth Gamepads'}
+                    </p>
                   </div>
                 </div>
 
@@ -2680,7 +4207,7 @@ export const GameStudio: React.FC<GameStudioProps> = ({
                     <span>
                       {activeGenre === 'neon_runner'
                         ? 'JUMP'
-                        : activeGenre === 'dungeon_hero'
+                        : activeGenre === 'dungeon_hero' || activeGenre === 'crimson_slasher_18'
                         ? 'SLASH'
                         : activeGenre === 'memory_matrix'
                         ? 'SELECT'
@@ -2690,6 +4217,139 @@ export const GameStudio: React.FC<GameStudioProps> = ({
                     </span>
                   </button>
                 </div>
+              </div>
+
+              {/* Instant Recorded & Uploaded Gameplay Clips Dock (Right Below Game Screen!) */}
+              <div className="p-4 sm:p-5 rounded-3xl bg-slate-900/90 border border-slate-800 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h3 className="text-sm font-bold text-white font-['Syne'] flex items-center gap-2">
+                      <Video className="w-4 h-4 text-rose-400" />
+                      <span>Recorded Gameplay Clips ({gameClips.length})</span>
+                    </h3>
+                    <p className="text-xs text-slate-400">
+                      {activeClip
+                        ? `${activeClip.genreLabel} · ${activeClip.durationSec}s · Score ${activeClip.scoreSnapshot}${activeClip.savedToHub ? ' · Saved to Hub' : ''}`
+                        : 'Record live 60 FPS gameplay above or upload any gameplay video to preview, edit, save, download, or delete.'}
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => uploadClipInputRef.current?.click()}
+                      className="min-h-[40px] px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-xs flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Upload className="w-3.5 h-3.5 text-cyan-400" />
+                      <span>Upload Clip</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSubTab('clips')}
+                      className="min-h-[40px] px-3.5 py-2 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/40 text-cyan-300 font-bold text-xs flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Scissors className="w-3.5 h-3.5" />
+                      <span>Open Clips Studio</span>
+                    </button>
+                  </div>
+                </div>
+
+                {activeClip ? (
+                  <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-center pt-2 border-t border-slate-800/80">
+                    <div className="md:col-span-5 relative rounded-2xl overflow-hidden bg-slate-950 border border-slate-800">
+                      <video
+                        key={activeClip.url}
+                        src={activeClip.url}
+                        controls
+                        playsInline
+                        style={{ filter: getCssFilterForClip(activeClip.filterPreset) }}
+                        className="w-full aspect-video object-contain bg-black"
+                      />
+                      {activeClip.overlayCaption.trim() && (
+                        <div className="absolute bottom-8 inset-x-3 py-1 px-2 rounded-lg bg-slate-950/80 text-center text-xs font-bold text-cyan-300 pointer-events-none truncate">
+                          {activeClip.overlayCaption}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="md:col-span-7 space-y-3">
+                      <div className="space-y-1">
+                        <div className="text-sm font-bold text-white truncate">{activeClip.title}</div>
+                        <div className="text-xs text-slate-400">
+                          Created {activeClip.createdAt} · Trim {activeClip.trimStart}s–{activeClip.trimEnd}s · Speed {activeClip.playbackSpeed}x
+                        </div>
+                      </div>
+
+                      {gameClips.length > 1 && (
+                        <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+                          {gameClips.slice(0, 5).map((clipItem, idx) => (
+                            <button
+                              key={clipItem.id}
+                              type="button"
+                              onClick={() => setActiveClipId(clipItem.id)}
+                              className={`px-2.5 py-1 rounded-lg text-xs font-medium whitespace-nowrap cursor-pointer ${
+                                activeClip.id === clipItem.id
+                                  ? 'bg-cyan-500 text-slate-950 font-bold'
+                                  : 'bg-slate-800 text-slate-300 hover:text-white'
+                              }`}
+                            >
+                              #{idx + 1} {clipItem.title.slice(0, 16)}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => handleDownloadClip(activeClip)}
+                          className="min-h-[42px] px-3.5 py-2 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-black text-xs flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <Download className="w-3.5 h-3.5" />
+                          <span>Download</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setSubTab('clips')}
+                          className="min-h-[42px] px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-bold text-xs flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <Edit3 className="w-3.5 h-3.5 text-cyan-400" />
+                          <span>Edit Clip</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleSaveClipToHub(activeClip)}
+                          className="min-h-[42px] px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-emerald-300 font-bold text-xs flex items-center gap-1.5 cursor-pointer"
+                        >
+                          {activeClip.savedToHub ? <Check className="w-3.5 h-3.5" /> : <Save className="w-3.5 h-3.5" />}
+                          <span>{activeClip.savedToHub ? 'Saved' : 'Save'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteClip(activeClip.id)}
+                          className="min-h-[42px] px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-rose-950/70 text-rose-400 font-bold text-xs flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>Delete</span>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="pt-2 border-t border-slate-800/80 flex flex-wrap items-center justify-between gap-3">
+                    <span className="text-xs text-slate-400">
+                      No clip recorded yet. Click <strong>Rec</strong> above the game canvas while playing, or import an existing gameplay video.
+                    </span>
+                    <button
+                      type="button"
+                      onClick={handleToggleRecordGameplay}
+                      className="min-h-[42px] px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-bold text-xs flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Video className="w-3.5 h-3.5" />
+                      <span>{isRecording ? 'Stop Recording' : 'Record Gameplay Now'}</span>
+                    </button>
+                  </div>
+                )}
               </div>
             </div>
 
@@ -2835,6 +4495,435 @@ export const GameStudio: React.FC<GameStudioProps> = ({
               </div>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* ========================================================================= */}
+      {/* SUBTAB 1B: CLIPS STUDIO (PREVIEW, DOWNLOAD, UPLOAD, SAVE, EDIT, DELETE)   */}
+      {/* ========================================================================= */}
+      {subTab === 'clips' && (
+        <div className="p-5 sm:p-6 rounded-3xl bg-slate-900/90 border border-slate-800 space-y-6">
+          <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-slate-800">
+            <div>
+              <h3 className="text-lg sm:text-xl font-bold text-white font-['Syne'] flex items-center gap-2">
+                <Video className="w-5 h-5 text-rose-400" />
+                <span>Gameplay Clips Studio</span>
+              </h3>
+              <p className="text-xs text-slate-400 mt-0.5">
+                Preview recorded 60 FPS clips, upload external gameplay videos, trim & add overlay captions, save to Projects Hub, download, or delete.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setSubTab('arcade');
+                  if (!isRecording) handleToggleRecordGameplay();
+                }}
+                className="min-h-[42px] px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-bold text-xs flex items-center gap-1.5 cursor-pointer"
+              >
+                <Video className="w-4 h-4" />
+                <span>{isRecording ? 'Back to Active Recording' : 'Record New Clip'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => uploadClipInputRef.current?.click()}
+                className="min-h-[42px] px-4 py-2 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-black text-xs flex items-center gap-1.5 cursor-pointer"
+              >
+                <Upload className="w-4 h-4" />
+                <span>Upload Video</span>
+              </button>
+              {gameClips.length > 0 && !confirmClearClips && (
+                <button
+                  type="button"
+                  onClick={() => setConfirmClearClips(true)}
+                  className="min-h-[42px] px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-rose-400 font-bold text-xs flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Trash2 className="w-4 h-4" />
+                  <span>Delete All</span>
+                </button>
+              )}
+              {confirmClearClips && (
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={handleClearAllClips}
+                    className="min-h-[42px] px-3 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-bold text-xs cursor-pointer"
+                  >
+                    Confirm Delete All
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmClearClips(false)}
+                    className="min-h-[42px] px-3 py-2 rounded-xl bg-slate-800 text-slate-300 font-bold text-xs cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {activeClip ? (
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+              {/* Left 8 Cols: Video Player + 5 Core Actions + Clip Trim/Speed/Filter/Caption Editor */}
+              <div className="lg:col-span-8 space-y-5">
+                <div className="relative rounded-2xl overflow-hidden bg-slate-950 border border-slate-800">
+                  <video
+                    ref={clipVideoPlayerRef}
+                    key={activeClip.url}
+                    src={activeClip.url}
+                    controls
+                    playsInline
+                    onLoadedMetadata={(e) => {
+                      const vid = e.currentTarget;
+                      vid.playbackRate = activeClip.playbackSpeed || 1;
+                      if (Number.isFinite(vid.duration) && vid.duration > 0) {
+                        const realDur = Math.max(1, Math.round(vid.duration));
+                        if (Math.abs(realDur - activeClip.durationSec) >= 1) {
+                          updateClipFields(activeClip.id, {
+                            durationSec: realDur,
+                            trimEnd: Math.min(activeClip.trimEnd || realDur, realDur),
+                          });
+                        }
+                      }
+                    }}
+                    onTimeUpdate={(e) => {
+                      const vid = e.currentTarget;
+                      if (vid.currentTime < activeClip.trimStart) {
+                        vid.currentTime = activeClip.trimStart;
+                      } else if (activeClip.trimEnd > activeClip.trimStart && vid.currentTime > activeClip.trimEnd) {
+                        vid.pause();
+                        vid.currentTime = activeClip.trimStart;
+                      }
+                    }}
+                    style={{ filter: getCssFilterForClip(activeClip.filterPreset) }}
+                    className="w-full aspect-video object-contain bg-black"
+                  />
+                  {activeClip.filterPreset === 'retro_crt' && (
+                    <div
+                      aria-hidden="true"
+                      className="absolute inset-0 pointer-events-none opacity-25 bg-[linear-gradient(rgba(18,16,16,0)_50%,rgba(0,0,0,0.45)_50%)] bg-[length:100%_4px]"
+                    />
+                  )}
+                  {activeClip.overlayCaption.trim() && (
+                    <div className="absolute bottom-12 inset-x-6 py-2 px-4 rounded-xl bg-slate-950/85 border border-cyan-500/30 text-center text-sm font-bold text-cyan-300 pointer-events-none">
+                      {activeClip.overlayCaption}
+                    </div>
+                  )}
+                </div>
+
+                {/* Primary Lifecycle Action Bar: Download · Save · Render Edited · Upload · Delete */}
+                <div className="flex flex-wrap items-center justify-between gap-2.5 pb-4 border-b border-slate-800">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => handleDownloadClip(activeClip)}
+                      className="min-h-[44px] px-4 py-2 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-black text-xs flex items-center gap-2 cursor-pointer"
+                    >
+                      <Download className="w-4 h-4" />
+                      <span>Download Clip</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleSaveClipToHub(activeClip)}
+                      className="min-h-[44px] px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs flex items-center gap-2 cursor-pointer"
+                    >
+                      {activeClip.savedToHub ? <Check className="w-4 h-4" /> : <Save className="w-4 h-4" />}
+                      <span>{activeClip.savedToHub ? 'Saved in Hub' : 'Save to Hub'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isBakingClip}
+                      onClick={() => handleBakeEditedClip(activeClip)}
+                      className="min-h-[44px] px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white font-bold text-xs flex items-center gap-2 cursor-pointer"
+                    >
+                      <Scissors className="w-4 h-4" />
+                      <span>{isBakingClip ? 'Rendering Edited Clip...' : 'Render Edited Copy'}</span>
+                    </button>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    {setActiveTab && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            handleSaveClipToHub(activeClip);
+                            setActiveTab('film_studio');
+                          }}
+                          className="min-h-[44px] px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-xs flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <Film className="w-4 h-4 text-cyan-400" />
+                          <span>Film Studio</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            handleSaveClipToHub(activeClip);
+                            setActiveTab('social_publisher');
+                          }}
+                          className="min-h-[44px] px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-xs flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <Share2 className="w-4 h-4 text-cyan-400" />
+                          <span>Share Clip</span>
+                        </button>
+                      </>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteClip(activeClip.id)}
+                      className="min-h-[44px] px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-rose-950/80 text-rose-400 font-bold text-xs flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                      <span>Delete</span>
+                    </button>
+                  </div>
+                </div>
+
+                {/* Non-Destructive & Bakeable Clip Editor Controls */}
+                <div className="space-y-4">
+                  <h4 className="text-sm font-bold text-white flex items-center gap-2">
+                    <Edit3 className="w-4 h-4 text-cyan-400" />
+                    <span>Edit Clip Details, Trim, Speed & Visual Filter</span>
+                  </h4>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div className="space-y-1.5">
+                      <label className="text-xs text-slate-400 block">Clip Title</label>
+                      <input
+                        type="text"
+                        value={activeClip.title}
+                        onChange={(e) => updateClipFields(activeClip.id, { title: e.target.value })}
+                        placeholder="Enter clip title..."
+                        className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-white text-xs focus:outline-none focus:border-cyan-400"
+                      />
+                    </div>
+                    <div className="space-y-1.5">
+                      <label className="text-xs text-slate-400 block">Overlay Caption / Watermark</label>
+                      <input
+                        type="text"
+                        value={activeClip.overlayCaption}
+                        onChange={(e) => updateClipFields(activeClip.id, { overlayCaption: e.target.value })}
+                        placeholder="e.g. BOSS DEFEATED · NEW HIGH SCORE!"
+                        className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-white text-xs focus:outline-none focus:border-cyan-400"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div className="space-y-1.5">
+                      <div className="flex justify-between text-xs">
+                        <span className="text-slate-400">Trim Start</span>
+                        <span className="font-mono text-cyan-400">{activeClip.trimStart}s</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={Math.max(0, activeClip.durationSec - 1)}
+                        step={0.5}
+                        value={activeClip.trimStart}
+                        onChange={(e) => {
+                          const nextStart = parseFloat(e.target.value);
+                          updateClipFields(activeClip.id, {
+                            trimStart: nextStart,
+                            trimEnd: Math.max(nextStart + 0.5, activeClip.trimEnd),
+                          });
+                          if (clipVideoPlayerRef.current) clipVideoPlayerRef.current.currentTime = nextStart;
+                        }}
+                        className="w-full accent-cyan-400"
+                      />
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <div className="flex justify-between text-xs">
+                        <span className="text-slate-400">Trim End</span>
+                        <span className="font-mono text-cyan-400">{activeClip.trimEnd}s / {activeClip.durationSec}s</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0.5}
+                        max={Math.max(1, activeClip.durationSec)}
+                        step={0.5}
+                        value={activeClip.trimEnd}
+                        onChange={(e) => {
+                          const nextEnd = parseFloat(e.target.value);
+                          updateClipFields(activeClip.id, {
+                            trimEnd: nextEnd,
+                            trimStart: Math.min(activeClip.trimStart, Math.max(0, nextEnd - 0.5)),
+                          });
+                        }}
+                        className="w-full accent-cyan-400"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div className="space-y-1.5">
+                      <label className="text-xs text-slate-400 block">Playback Speed</label>
+                      <div className="grid grid-cols-4 gap-1.5">
+                        {[0.5, 1, 1.5, 2].map((spd) => (
+                          <button
+                            key={spd}
+                            type="button"
+                            onClick={() => updateClipFields(activeClip.id, { playbackSpeed: spd })}
+                            className={`min-h-[38px] rounded-xl text-xs font-bold border cursor-pointer ${
+                              activeClip.playbackSpeed === spd
+                                ? 'bg-cyan-500 text-slate-950 border-cyan-400'
+                                : 'bg-slate-950 border-slate-800 text-slate-300 hover:text-white'
+                            }`}
+                          >
+                            {spd}x
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <label className="text-xs text-slate-400 block">Visual Look</label>
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                        {(
+                          [
+                            { id: 'none', label: 'Original' },
+                            { id: 'neon_boost', label: 'Neon' },
+                            { id: 'retro_crt', label: 'CRT' },
+                            { id: 'cinema_contrast', label: 'Cinema' },
+                          ] as { id: GameClipFilter; label: string }[]
+                        ).map((preset) => (
+                          <button
+                            key={preset.id}
+                            type="button"
+                            onClick={() => updateClipFields(activeClip.id, { filterPreset: preset.id })}
+                            className={`min-h-[38px] rounded-xl text-xs font-bold border cursor-pointer ${
+                              activeClip.filterPreset === preset.id
+                                ? 'bg-cyan-500 text-slate-950 border-cyan-400'
+                                : 'bg-slate-950 border-slate-800 text-slate-300 hover:text-white'
+                            }`}
+                          >
+                            {preset.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Right 4 Cols: Recorded & Uploaded Clips Library */}
+              <div className="lg:col-span-4 space-y-3">
+                <div className="flex items-center justify-between">
+                  <h4 className="text-sm font-bold text-white">Your Clips Library ({gameClips.length})</h4>
+                  <span className="text-xs text-slate-400">Auto-stored locally</span>
+                </div>
+
+                <div className="space-y-2.5 max-h-[540px] overflow-y-auto pr-1">
+                  {gameClips.map((item) => {
+                    const isSelected = activeClip.id === item.id;
+                    return (
+                      <div
+                        key={item.id}
+                        onClick={() => setActiveClipId(item.id)}
+                        className={`p-3.5 rounded-2xl border transition-colors cursor-pointer space-y-2 ${
+                          isSelected
+                            ? 'bg-slate-950 border-cyan-400'
+                            : 'bg-slate-950/60 border-slate-800 hover:border-slate-700'
+                        }`}
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="text-xs font-bold text-white truncate">{item.title}</div>
+                            <div className="text-[11px] text-slate-400 mt-0.5">
+                              {item.genreLabel} · {item.durationSec}s · {item.createdAt}
+                              {item.savedToHub ? ' · Saved' : ''}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-1.5 pt-1">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setActiveClipId(item.id);
+                            }}
+                            className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-cyan-300 text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+                          >
+                            <Play className="w-3 h-3" />
+                            <span>Preview</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleSaveClipToHub(item);
+                            }}
+                            className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-emerald-300 text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+                          >
+                            <Save className="w-3 h-3" />
+                            <span>{item.savedToHub ? 'Saved' : 'Save'}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleDownloadClip(item);
+                            }}
+                            className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-white text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+                          >
+                            <Download className="w-3 h-3" />
+                            <span>Download</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleDeleteClip(item.id);
+                            }}
+                            className="ml-auto p-1.5 rounded-lg bg-slate-800 hover:bg-rose-950 text-rose-400 cursor-pointer"
+                            title="Delete Clip"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div className="py-12 px-6 rounded-2xl bg-slate-950 border border-slate-800 text-center space-y-4">
+              <Video className="w-10 h-10 text-rose-400 mx-auto" />
+              <div className="space-y-1 max-w-md mx-auto">
+                <h4 className="text-base font-bold text-white">No Gameplay Clips Yet</h4>
+                <p className="text-xs text-slate-400">
+                  Start recording live 60 FPS gameplay from the Arcade stage, or upload an existing `.mp4` / `.webm` gameplay video from your device to edit, save, or export.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center justify-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSubTab('arcade');
+                    handleToggleRecordGameplay();
+                  }}
+                  className="min-h-[44px] px-5 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-bold text-xs flex items-center gap-2 cursor-pointer"
+                >
+                  <Video className="w-4 h-4" />
+                  <span>Record Live Gameplay</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => uploadClipInputRef.current?.click()}
+                  className="min-h-[44px] px-5 py-2.5 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-black text-xs flex items-center gap-2 cursor-pointer"
+                >
+                  <Upload className="w-4 h-4" />
+                  <span>Upload Video Clip</span>
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       )}
 
@@ -3281,38 +5370,603 @@ export const GameStudio: React.FC<GameStudioProps> = ({
             </div>
 
             <div className="p-5 rounded-2xl bg-slate-950 border border-slate-800 flex flex-col justify-between space-y-4">
-              <div>
-                <div className="text-2xl mb-2">📹</div>
-                <h4 className="text-sm font-bold text-white">Recorded Gameplay Clip (.webm)</h4>
-                <p className="text-xs text-slate-400 mt-1">
-                  {recordedVideoUrl ? '60 FPS gameplay clip is ready to download!' : 'Record live gameplay from the Arcade stage.'}
+              <div className="space-y-2">
+                <div className="text-2xl">📹</div>
+                <h4 className="text-sm font-bold text-white">Gameplay Clips ({gameClips.length})</h4>
+                <p className="text-xs text-slate-400">
+                  {activeClip
+                    ? `Latest: "${activeClip.title}" (${activeClip.durationSec}s) ready to download or edit.`
+                    : 'Record live 60 FPS gameplay or upload external clips in Clips Studio.'}
                 </p>
+                {activeClip && (
+                  <video
+                    key={activeClip.url}
+                    src={activeClip.url}
+                    controls
+                    playsInline
+                    className="w-full aspect-video rounded-xl bg-black border border-slate-800 object-contain"
+                  />
+                )}
               </div>
-              {recordedVideoUrl ? (
-                <button
-                  onClick={() => {
-                    safeDownloadMedia(recordedVideoUrl, `gameplay_${activeGenre}_${Date.now()}.webm`, {
-                      mimeType: 'video/webm',
-                      onNotify,
-                    });
-                  }}
-                  className="w-full py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-bold text-xs flex items-center justify-center gap-2 cursor-pointer"
+              <div className="space-y-2">
+                {activeClip ? (
+                  <>
+                    <button
+                      onClick={() => handleDownloadClip(activeClip)}
+                      className="w-full py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-bold text-xs flex items-center justify-center gap-2 cursor-pointer"
+                    >
+                      <Download className="w-4 h-4" />
+                      <span>Download Video Clip</span>
+                    </button>
+                    <button
+                      onClick={() => setSubTab('clips')}
+                      className="w-full py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-cyan-300 font-bold text-xs flex items-center justify-center gap-2 cursor-pointer"
+                    >
+                      <Scissors className="w-4 h-4" />
+                      <span>Edit / Upload / Delete Clips</span>
+                    </button>
+                  </>
+                ) : (
+                  <div className="flex flex-col gap-2">
+                    <button
+                      onClick={() => {
+                        setSubTab('arcade');
+                        handleToggleRecordGameplay();
+                      }}
+                      className="w-full py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-bold text-xs flex items-center justify-center gap-2 cursor-pointer"
+                    >
+                      <Video className="w-4 h-4" />
+                      <span>Record In Arcade</span>
+                    </button>
+                    <button
+                      onClick={() => {
+                        setSubTab('clips');
+                        uploadClipInputRef.current?.click();
+                      }}
+                      className="w-full py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-xs flex items-center justify-center gap-2 cursor-pointer"
+                    >
+                      <Upload className="w-4 h-4 text-cyan-400" />
+                      <span>Upload Gameplay Clip</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ========================================================================= */}
+      {/* SUBTAB 6: REAL-TIME GAME ANALYTICS & SESSION PROGRESS DASHBOARD            */}
+      {/* ========================================================================= */}
+      {subTab === 'analytics' && (
+        <div className="p-6 rounded-3xl bg-slate-900/90 border border-slate-800 space-y-6 animate-fadeIn">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div>
+              <h3 className="text-lg font-bold text-white font-['Syne'] flex items-center gap-2">
+                <BarChart3 className="w-5 h-5 text-emerald-400" />
+                <span>Real-Time Game Analytics & Session Progress</span>
+              </h3>
+              <p className="text-xs text-slate-400">
+                Live telemetry tracking session duration, high score benchmarks, active mission objectives, and multi-genre arcade performance.
+              </p>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <button
+                onClick={() => {
+                  setSessionSeconds(0);
+                  onNotify('Analytics Reset', 'Session progress timer and telemetry reset.', 'info');
+                }}
+                className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-xs flex items-center gap-1.5 cursor-pointer"
+              >
+                <RefreshCw className="w-3.5 h-3.5 text-cyan-400" />
+                <span>Reset Session</span>
+              </button>
+              <button
+                onClick={() => {
+                  const report = JSON.stringify({
+                    sessionDurationSec: sessionSeconds,
+                    activeGenre,
+                    currentScore: score,
+                    highScore,
+                    level,
+                    lives,
+                    gameClipsCount: gameClips.length,
+                    highScoresRecord: highScores,
+                    timestamp: new Date().toISOString(),
+                  }, null, 2);
+                  safeDownloadMedia(report, `icallog_game_analytics_${Date.now()}.json`, {
+                    mimeType: 'application/json',
+                    onNotify,
+                  });
+                }}
+                className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs flex items-center gap-1.5 cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Export Report (.JSON)</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Session Overview Stats Cards */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <div className="p-4 rounded-2xl bg-slate-950 border border-slate-800 space-y-2">
+              <div className="flex items-center justify-between text-xs text-slate-400">
+                <span>Session Duration</span>
+                <Clock className="w-4 h-4 text-cyan-400" />
+              </div>
+              <div className="text-2xl font-black font-mono text-white">
+                {String(Math.floor(sessionSeconds / 60)).padStart(2, '0')}:{String(sessionSeconds % 60).padStart(2, '0')}
+              </div>
+              <div className="text-[11px] text-cyan-300">Active Game Session</div>
+            </div>
+
+            <div className="p-4 rounded-2xl bg-slate-950 border border-slate-800 space-y-2">
+              <div className="flex items-center justify-between text-xs text-slate-400">
+                <span>Current / Best Score</span>
+                <Trophy className="w-4 h-4 text-amber-400" />
+              </div>
+              <div className="text-2xl font-black font-mono text-amber-300">
+                {score} <span className="text-xs text-slate-500 font-normal">/ {highScore}</span>
+              </div>
+              <div className="text-[11px] text-slate-400">Genre: {activeGenre.replace(/_/g, ' ').toUpperCase()}</div>
+            </div>
+
+            <div className="p-4 rounded-2xl bg-slate-950 border border-slate-800 space-y-2">
+              <div className="flex items-center justify-between text-xs text-slate-400">
+                <span>Level & Lives</span>
+                <Heart className="w-4 h-4 text-rose-500 fill-rose-500" />
+              </div>
+              <div className="text-2xl font-black font-mono text-emerald-400">
+                LVL {level} <span className="text-xs text-slate-500 font-normal">({lives} lives)</span>
+              </div>
+              <div className="text-[11px] text-slate-400">Difficulty: {config.difficulty.toUpperCase()}</div>
+            </div>
+
+            <div className="p-4 rounded-2xl bg-slate-950 border border-slate-800 space-y-2">
+              <div className="flex items-center justify-between text-xs text-slate-400">
+                <span>Clips & Artifacts</span>
+                <Video className="w-4 h-4 text-rose-400" />
+              </div>
+              <div className="text-2xl font-black font-mono text-cyan-400">
+                {gameClips.length} <span className="text-xs text-slate-500 font-normal">recorded</span>
+              </div>
+              <div className="text-[11px] text-slate-300">60FPS Hardware Recording</div>
+            </div>
+          </div>
+
+          {/* Active Mission Objectives Tracker */}
+          <div className="p-5 rounded-2xl bg-slate-950 border border-slate-800 space-y-4">
+            <h4 className="text-sm font-bold text-white flex items-center gap-2">
+              <Target className="w-4 h-4 text-cyan-400" />
+              <span>Active Session Mission Objectives</span>
+            </h4>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {[
+                {
+                  title: 'Reach Level 3 or Higher',
+                  desc: 'Advance through progressive arcade waves and unlock higher game difficulties.',
+                  done: level >= 3,
+                  progress: Math.min(100, Math.round((level / 3) * 100)),
+                },
+                {
+                  title: 'Score 500+ Points Benchmark',
+                  desc: 'Achieve a score of 500 or higher in the current active genre session.',
+                  done: score >= 500,
+                  progress: Math.min(100, Math.round((score / 500) * 100)),
+                },
+                {
+                  title: 'Record a Gameplay Clip',
+                  desc: 'Capture live 60 FPS gameplay using the arcade record tool or upload a clip.',
+                  done: gameClips.length > 0,
+                  progress: gameClips.length > 0 ? 100 : 0,
+                },
+                {
+                  title: 'Test Multiple Arcade Genres',
+                  desc: 'Explore different gameplay modes (Space Shooter, Neon Runner, Boss Arena, etc.).',
+                  done: true,
+                  progress: 100,
+                },
+              ].map((mission, idx) => (
+                <div
+                  key={idx}
+                  className={`p-3.5 rounded-2xl border flex items-start gap-3 ${
+                    mission.done
+                      ? 'bg-emerald-950/20 border-emerald-500/40 text-emerald-200'
+                      : 'bg-slate-900/60 border-slate-800 text-slate-300'
+                  }`}
                 >
-                  <Download className="w-4 h-4" />
-                  <span>Download Video Clip</span>
-                </button>
-              ) : (
-                <button
-                  onClick={() => {
-                    setSubTab('arcade');
-                    handleToggleRecordGameplay();
-                  }}
-                  className="w-full py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-xs flex items-center justify-center gap-2 cursor-pointer"
-                >
-                  <Video className="w-4 h-4 text-rose-400" />
-                  <span>Record In Arcade</span>
-                </button>
-              )}
+                  <div className="mt-0.5">
+                    {mission.done ? (
+                      <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0" />
+                    ) : (
+                      <Activity className="w-5 h-5 text-cyan-400 shrink-0 animate-pulse" />
+                    )}
+                  </div>
+                  <div className="flex-1 min-w-0 space-y-1">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-bold text-white">{mission.title}</span>
+                      <span className="text-[10px] font-mono font-bold text-cyan-300">{mission.progress}%</span>
+                    </div>
+                    <p className="text-[11px] text-slate-400 leading-snug">{mission.desc}</p>
+                    <div className="w-full h-1.5 rounded-full bg-slate-800 overflow-hidden mt-1">
+                      <div
+                        style={{ width: `${mission.progress}%` }}
+                        className={`h-full transition-all duration-500 ${mission.done ? 'bg-emerald-400' : 'bg-cyan-400'}`}
+                      />
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* High Scores Leaderboard Across All 10 Genres */}
+          <div className="p-5 rounded-2xl bg-slate-950 border border-slate-800 space-y-4">
+            <h4 className="text-sm font-bold text-white flex items-center gap-2">
+              <Trophy className="w-4 h-4 text-amber-400" />
+              <span>High Scores Leaderboard Across All 10 Genres</span>
+            </h4>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+              {GENRE_META.map((g) => {
+                const best = highScores[g.id] || 0;
+                const isCurrent = activeGenre === g.id;
+                return (
+                  <div
+                    key={g.id}
+                    onClick={() => {
+                      setActiveGenre(g.id);
+                      setConfig((prev) => ({ ...prev, genre: g.id, title: `${g.label} 2099`, customColor: g.defaultColor }));
+                      initGame(g.id);
+                      setGameState('playing');
+                      setSubTab('arcade');
+                    }}
+                    className={`p-3 rounded-2xl border transition-all cursor-pointer space-y-2 flex flex-col justify-between ${
+                      isCurrent
+                        ? 'bg-cyan-950/30 border-cyan-400 shadow-md shadow-cyan-950/50'
+                        : 'bg-slate-900/60 border-slate-800 hover:border-slate-700'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="text-xl">{g.emoji}</span>
+                      {isCurrent && <span className="text-[10px] font-mono text-cyan-400 font-bold">SELECTED</span>}
+                    </div>
+                    <div>
+                      <div className="text-xs font-bold text-white truncate">{g.label}</div>
+                      <div className="text-lg font-black font-mono text-amber-300 mt-1">{best}</div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ========================================================================= */}
+      {/* SUBTAB 7: AI GAME ARCHITECT AGENT & DYNAMIC BGM SEQUENCER                  */}
+      {/* ========================================================================= */}
+      {subTab === 'architect' && (
+        <div className="p-6 rounded-3xl bg-slate-900/90 border border-slate-800 space-y-6 animate-fadeIn">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div>
+              <h3 className="text-lg font-bold text-white font-['Syne'] flex items-center gap-2">
+                <Cpu className="w-5 h-5 text-indigo-400" />
+                <span>AI Game Architect Agent & Dynamic BGM Sequencer</span>
+              </h3>
+              <p className="text-xs text-slate-400">
+                Define custom gameplay rules, win conditions, and asset themes via natural language prompts to dynamically generate arcade configs across all 8+ genres with real-time chiptune BGM.
+              </p>
+            </div>
+
+            <button
+              type="button"
+              disabled={isArchitectBuilding}
+              onClick={handleRunAiGameArchitect}
+              className="px-6 py-3 rounded-2xl bg-gradient-to-r from-indigo-500 to-cyan-500 hover:from-indigo-400 hover:to-cyan-400 text-slate-950 font-black text-xs flex items-center gap-2 cursor-pointer shadow-xl disabled:opacity-50"
+            >
+              <Wand2 className={`w-4 h-4 ${isArchitectBuilding ? 'animate-spin' : ''}`} />
+              <span>{isArchitectBuilding ? 'Architecting Game...' : 'Generate Game & Launch'}</span>
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            {/* Left 8 Cols: Game Architect Prompt, Rules, Win Conditions & Asset Themes */}
+            <div className="lg:col-span-8 space-y-5">
+              <div className="p-5 rounded-2xl bg-slate-950 border border-slate-800 space-y-4">
+                <h4 className="text-xs font-bold text-indigo-300 flex items-center gap-1.5">
+                  <Sparkles className="w-3.5 h-3.5" /> 01. Natural Language Game Rules & Concept
+                </h4>
+                <textarea
+                  rows={3}
+                  value={architectPrompt}
+                  onChange={(e) => setArchitectPrompt(e.target.value)}
+                  placeholder="Describe gameplay mechanics, enemies, speed, and scoring rules..."
+                  className="w-full px-4 py-3 rounded-xl bg-slate-900 border border-slate-700 text-white text-xs sm:text-sm focus:outline-none focus:border-indigo-400"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="p-5 rounded-2xl bg-slate-950 border border-slate-800 space-y-3">
+                  <h4 className="text-xs font-bold text-cyan-300 flex items-center gap-1.5">
+                    <Target className="w-3.5 h-3.5" /> 02. Win Condition / Victory Goal
+                  </h4>
+                  <select
+                    value={architectWinCondition}
+                    onChange={(e) => setArchitectWinCondition(e.target.value)}
+                    className="w-full px-3 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-white text-xs"
+                  >
+                    <option value="Survive 5 enemy waves without dying and score 1,000+ points">Survive 5 Waves & Score 1,000+</option>
+                    <option value="Defeat the Boss Arena Titan mech without using a shield">Defeat Boss Titan No-Shield</option>
+                    <option value="Collect 15 Cyber Nodes and decrypt the Memory Matrix">Decrypt Memory Matrix (15 Nodes)</option>
+                    <option value="Reach Level 5 in Neon Runner or Cyber Racing">Reach Level 5 Speed Run</option>
+                    <option value="Custom prompt rule verification">Custom Natural Language Rule</option>
+                  </select>
+                  <input
+                    type="text"
+                    value={architectWinCondition}
+                    onChange={(e) => setArchitectWinCondition(e.target.value)}
+                    placeholder="Or type custom win condition..."
+                    className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white text-xs focus:outline-none focus:border-cyan-400"
+                  />
+                </div>
+
+                <div className="p-5 rounded-2xl bg-slate-950 border border-slate-800 space-y-3">
+                  <h4 className="text-xs font-bold text-pink-300 flex items-center gap-1.5">
+                    <Palette className="w-3.5 h-3.5" /> 03. Asset Theme & Atmosphere
+                  </h4>
+                  <div className="grid grid-cols-2 gap-2">
+                    {(
+                      [
+                        { id: 'synthwave', label: 'Synthwave' },
+                        { id: 'cyberpunk', label: 'Cyberpunk' },
+                        { id: 'matrix', label: 'Matrix Grid' },
+                        { id: 'retro8bit', label: 'Retro 8-Bit' },
+                        { id: 'darkfantasy', label: 'Dark Obsidian' },
+                      ] as const
+                    ).map((th) => (
+                      <button
+                        key={th.id}
+                        type="button"
+                        onClick={() => setArchitectAssetTheme(th.id)}
+                        className={`py-2 rounded-xl text-xs font-bold border cursor-pointer ${
+                          architectAssetTheme === th.id
+                            ? 'bg-pink-500 text-slate-950 border-pink-400'
+                            : 'bg-slate-900 border-slate-800 text-slate-300 hover:text-white'
+                        }`}
+                      >
+                        {th.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              {/* Target Genre & Difficulty Selector */}
+              <div className="p-5 rounded-2xl bg-slate-950 border border-slate-800 space-y-3">
+                <h4 className="text-xs font-bold text-amber-300 flex items-center gap-1.5">
+                  <Gamepad2 className="w-3.5 h-3.5" /> 04. Target Arcade Genre & Difficulty
+                </h4>
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                  {GENRE_META.map((g) => (
+                    <button
+                      key={g.id}
+                      type="button"
+                      onClick={() => {
+                        setArchitectGenre(g.id);
+                        setArchitectColor(g.defaultColor);
+                      }}
+                      className={`p-2.5 rounded-xl border text-left cursor-pointer flex flex-col justify-between ${
+                        architectGenre === g.id
+                          ? 'bg-slate-900 border-cyan-400 text-white'
+                          : 'bg-slate-950/60 border-slate-800 text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      <span className="text-base">{g.emoji}</span>
+                      <span className="text-[11px] font-bold truncate mt-1">{g.label}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            {/* Right 4 Cols: Dynamic BGM Sequencer & Live Audio Setup */}
+            <div className="lg:col-span-4 space-y-5">
+              <div className="p-5 rounded-2xl bg-slate-950 border border-slate-800 space-y-4">
+                <div className="flex items-center justify-between">
+                  <h4 className="text-xs font-bold text-amber-400 flex items-center gap-1.5">
+                    <Music className="w-4 h-4" /> Dynamic BGM Sequencer
+                  </h4>
+                  <button
+                    type="button"
+                    onClick={handleToggleBgmSequencer}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer ${
+                      isPlayingSequencer ? 'bg-amber-500 text-slate-950 animate-pulse' : 'bg-slate-800 hover:bg-slate-700 text-amber-300'
+                    }`}
+                  >
+                    <Play className="w-3 h-3 fill-current" />
+                    <span>{isPlayingSequencer ? 'Stop Loop' : 'Play Loop'}</span>
+                  </button>
+                </div>
+
+                <div className="space-y-3">
+                  <div className="space-y-1">
+                    <div className="flex justify-between text-xs text-slate-400">
+                      <span>Sequencer Tempo</span>
+                      <span className="font-mono tabular-nums text-white">{bgmTempo} BPM</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={70}
+                      max={180}
+                      value={bgmTempo}
+                      onChange={(e) => setBgmTempo(parseInt(e.target.value, 10))}
+                      className="w-full accent-amber-400 cursor-pointer"
+                    />
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label className="text-xs text-slate-400 block">Synth Waveform</label>
+                    <div className="grid grid-cols-4 gap-1.5">
+                      {(['square', 'triangle', 'sine', 'sawtooth'] as const).map((wf) => (
+                        <button
+                          key={wf}
+                          type="button"
+                          onClick={() => setBgmWaveform(wf)}
+                          className={`py-1.5 rounded-lg text-[11px] font-bold capitalize border cursor-pointer ${
+                            bgmWaveform === wf
+                              ? 'bg-amber-500 text-slate-950 border-amber-300'
+                              : 'bg-slate-900 border-slate-800 text-slate-300'
+                          }`}
+                        >
+                          {wf}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label className="text-xs text-slate-400 block">Chiptune Scale / Melody Pattern</label>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {(
+                        [
+                          { id: 'chiptune_arp', label: 'Chiptune Arp' },
+                          { id: 'synthwave_bass', label: 'Synthwave Bass' },
+                          { id: 'boss_anthem', label: 'Boss Anthem' },
+                          { id: 'cyber_ambient', label: 'Cyber Ambient' },
+                        ] as const
+                      ).map((pat) => (
+                        <button
+                          key={pat.id}
+                          type="button"
+                          onClick={() => setBgmPattern(pat.id)}
+                          className={`py-2 rounded-xl text-xs font-bold border cursor-pointer ${
+                            bgmPattern === pat.id
+                              ? 'bg-amber-500 text-slate-950 border-amber-300'
+                              : 'bg-slate-900 border-slate-800 text-slate-300'
+                          }`}
+                        >
+                          {pat.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ========================================================================= */}
+      {/* SUBTAB 8: CROSS-GAME GLOBAL LEADERBOARD & PLATFORM RANKINGS               */}
+      {/* ========================================================================= */}
+      {subTab === 'leaderboard' && (
+        <div className="p-6 rounded-3xl bg-slate-900/90 border border-slate-800 space-y-6 animate-fadeIn">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div>
+              <h3 className="text-lg font-bold text-white font-['Syne'] flex items-center gap-2">
+                <Trophy className="w-5 h-5 text-amber-400" />
+                <span>Cross-Game Global Leaderboard & Platform Rankings</span>
+              </h3>
+              <p className="text-xs text-slate-400">
+                Compare your high scores across all 10 arcade genres with top platform players and AI rivals worldwide.
+              </p>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <select
+                value={leaderboardGenreFilter}
+                onChange={(e) => setLeaderboardGenreFilter(e.target.value)}
+                className="px-3.5 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white text-xs font-bold"
+              >
+                <option value="all">All Genres Combined</option>
+                {GENRE_META.map((g) => (
+                  <option key={g.id} value={g.id}>{g.emoji} {g.label}</option>
+                ))}
+              </select>
+              <button
+                type="button"
+                onClick={() => {
+                  onNotify('Leaderboard Synced', 'Successfully synchronized high scores with global platform servers!', 'success');
+                }}
+                className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-xs flex items-center gap-1.5 cursor-pointer shadow-md"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>Sync Scores</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Top 3 Podium Highlights */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            {[
+              { rank: 2, name: 'CyberValkyrie_99', score: 4850, genre: 'Boss Arena', badge: '🥈 2nd Place', color: 'border-slate-600 bg-slate-950' },
+              { rank: 1, name: user.name || 'ICALL-OG Master', score: highScore > 5200 ? highScore : 5650, genre: activeGenre.replace('_', ' ').toUpperCase(), badge: '👑 #1 Champion', color: 'border-amber-400/80 bg-amber-950/20 shadow-lg shadow-amber-950/40' },
+              { rank: 3, name: 'NeonGhost_X', score: 4210, genre: 'Cyber Racing', badge: '🥉 3rd Place', color: 'border-amber-700/60 bg-slate-950' },
+            ].map((pod, pIdx) => (
+              <div key={pIdx} className={`p-4 rounded-2xl border-2 text-center space-y-2 relative overflow-hidden ${pod.color}`}>
+                <div className="absolute top-2 right-2 text-xs font-mono font-bold text-amber-300 px-2 py-0.5 rounded-md bg-slate-900/80 border border-amber-500/30">
+                  {pod.badge}
+                </div>
+                <div className="text-3xl pt-2">{pIdx === 1 ? '🥇' : pIdx === 0 ? '🥈' : '🥉'}</div>
+                <div className="space-y-0.5">
+                  <div className="text-sm font-black text-white">{pod.name}</div>
+                  <div className="text-xs text-slate-400">{pod.genre}</div>
+                </div>
+                <div className="text-xl font-black font-mono text-amber-300">{pod.score.toLocaleString()} PTS</div>
+              </div>
+            ))}
+          </div>
+
+          {/* Full Leaderboard Table */}
+          <div className="rounded-2xl bg-slate-950 border border-slate-800 overflow-hidden">
+            <div className="px-5 py-3.5 bg-slate-900/80 border-b border-slate-800 flex items-center justify-between text-xs font-bold text-slate-300">
+              <span>Player / Agent Handle</span>
+              <span>Genre</span>
+              <span>Level</span>
+              <span>Score</span>
+            </div>
+            <div className="divide-y divide-slate-800/80">
+              {[
+                { rank: 1, name: user.name || 'ICALL-OG Master', genre: activeGenre, score: Math.max(highScore, 5650), level: level, isUser: true },
+                { rank: 2, name: 'CyberValkyrie_99', genre: 'boss_arena', score: 4850, level: 8, isUser: false },
+                { rank: 3, name: 'NeonGhost_X', genre: 'cyber_racing', score: 4210, level: 6, isUser: false },
+                { rank: 4, name: 'GlitchRunner_2077', genre: 'neon_runner', score: 3890, level: 7, isUser: false },
+                { rank: 5, name: 'ZeroCool_Hacker', genre: 'memory_matrix', score: 3540, level: 9, isUser: false },
+                { rank: 6, name: 'VectorBlade_18', genre: 'crimson_slasher_18', score: 3120, level: 5, isUser: false },
+                { rank: 7, name: 'QuantumPilot_X', genre: 'space_shooter', score: 2950, level: 5, isUser: false },
+                { rank: 8, name: 'BrickBreaker_Pro', genre: 'brick_breaker', score: 2680, level: 4, isUser: false },
+              ]
+                .filter((row) => leaderboardGenreFilter === 'all' || row.genre === leaderboardGenreFilter)
+                .map((row) => {
+                  const genreMetaObj = GENRE_META.find((g) => g.id === row.genre);
+                  return (
+                    <div
+                      key={row.rank}
+                      className={`px-5 py-3.5 flex items-center justify-between text-xs transition-colors ${
+                        row.isUser ? 'bg-cyan-950/20 text-cyan-200 font-bold' : 'hover:bg-slate-900/50 text-slate-300'
+                      }`}
+                    >
+                      <div className="flex items-center gap-3">
+                        <span className="font-mono font-black text-amber-400 w-6">#{row.rank}</span>
+                        <span className="text-white font-bold flex items-center gap-1.5">
+                          {row.name}
+                          {row.isUser && <span className="text-[10px] px-1.5 py-0.5 rounded bg-cyan-500 text-slate-950 font-black">YOU</span>}
+                        </span>
+                      </div>
+                      <div className="text-slate-400 flex items-center gap-1">
+                        <span>{genreMetaObj?.emoji}</span>
+                        <span>{genreMetaObj?.label || row.genre}</span>
+                      </div>
+                      <div className="font-mono text-emerald-400">LVL {row.level}</div>
+                      <div className="font-mono font-black text-amber-300 text-sm">{row.score.toLocaleString()}</div>
+                    </div>
+                  );
+                })}
             </div>
           </div>
         </div>

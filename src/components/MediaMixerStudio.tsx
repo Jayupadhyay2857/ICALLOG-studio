@@ -29,6 +29,7 @@ import { UserProfile } from '../types.ts';
 import { ExplicitStudioToolbar } from './ExplicitStudioToolbar.tsx';
 import { ExplicitGenre } from '../lib/explicitEngine.ts';
 import { UniversalMediaCaptureToolbar } from './UniversalMediaCaptureToolbar.tsx';
+import { InlineGenreDescriptionBox } from './GenreDescriptionModal.tsx';
 import { safeDownloadMedia } from '../lib/downloadHelper.ts';
 import { triggerImageGen } from '../lib/api.ts';
 
@@ -153,6 +154,31 @@ export const MediaMixerStudio: React.FC<MediaMixerStudioProps> = ({
   const [outputDurationSec, setOutputDurationSec] = useState<number>(10);
   const [audioStrategy, setAudioStrategy] = useState<'mix_all' | 'video_1_only' | 'ai_bgm_score'>('ai_bgm_score');
   const [stylePreset, setStylePreset] = useState<string>('Studio Ghibli Anime');
+
+  // Sync with Universal All-Studio Prompt Bar & Latest Releases Radar
+  useEffect(() => {
+    try {
+      const stored = localStorage.getItem('icallog_prefill_prompt');
+      if (stored) {
+        setAiPromptCommand(stored);
+        localStorage.removeItem('icallog_prefill_prompt');
+      }
+    } catch {
+      // ignore
+    }
+    const onApply = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ prompt?: string; lowLagMode?: boolean }>).detail;
+      if (detail?.prompt) {
+        setAiPromptCommand(detail.prompt);
+        if (detail.lowLagMode) {
+          setOutputResolution('1080p');
+          setTargetFps(30);
+        }
+      }
+    };
+    window.addEventListener('icallog_apply_prompt', onApply);
+    return () => window.removeEventListener('icallog_apply_prompt', onApply);
+  }, []);
 
   // Generation & Player State
   const [isProcessing, setIsProcessing] = useState<boolean>(false);
@@ -863,6 +889,17 @@ export const MediaMixerStudio: React.FC<MediaMixerStudioProps> = ({
                 className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white focus:border-purple-500 focus:outline-none font-mono leading-relaxed"
                 placeholder="Describe how to mix Slot 1, Slot 2, Slot 3... e.g. Take person from Slot 1, place into rainy city background in Slot 2, apply Studio Ghibli style and camera tracking..."
               />
+              <div className="mt-2.5">
+                <InlineGenreDescriptionBox
+                  studioName="Media Mixture Studio"
+                  modality="image_to_video"
+                  currentPrompt={aiPromptCommand}
+                  onApplyStructuredPrompt={(composed) => {
+                    setAiPromptCommand(composed);
+                    onNotify('Genre & Description Applied!', 'Mixture command updated from your Genre, Theme & Description.', 'success');
+                  }}
+                />
+              </div>
             </div>
 
             {/* Render Config Grid */}

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   Film,
   Clapperboard,
@@ -29,6 +29,7 @@ import { triggerFilmScript, triggerFilmDirection, enhancePrompt, sendChatMessage
 import { UserProfile } from '../types.ts';
 import { ExplicitStudioToolbar } from './ExplicitStudioToolbar.tsx';
 import { UniversalMediaCaptureToolbar } from './UniversalMediaCaptureToolbar.tsx';
+import { InlineGenreDescriptionBox } from './GenreDescriptionModal.tsx';
 import { ExplicitGenre } from '../lib/explicitEngine.ts';
 import {
   SocialPlatformEditingToolbar,
@@ -168,6 +169,29 @@ export const FilmStudio: React.FC<FilmStudioProps> = ({
   const [tone, setTone] = useState('Gritty, atmospheric, heart-pounding suspense');
   const [sceneCount, setSceneCount] = useState(2);
   const [isGeneratingScript, setIsGeneratingScript] = useState(false);
+
+  // Sync with Universal All-Studio Prompt Bar & Latest Releases Radar
+  useEffect(() => {
+    try {
+      const stored = localStorage.getItem('icallog_prefill_prompt');
+      if (stored) {
+        setLogline(stored);
+        setScriptTitle(stored.slice(0, 42).toUpperCase());
+        localStorage.removeItem('icallog_prefill_prompt');
+      }
+    } catch {
+      // ignore
+    }
+    const onApply = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ prompt?: string }>).detail;
+      if (detail?.prompt) {
+        setLogline(detail.prompt);
+        setScriptTitle(detail.prompt.slice(0, 42).toUpperCase());
+      }
+    };
+    window.addEventListener('icallog_apply_prompt', onApply);
+    return () => window.removeEventListener('icallog_apply_prompt', onApply);
+  }, []);
   const [generatedScript, setGeneratedScript] = useState<string>(`TITLE: NEO-METROPOLIS 2099: PROTOCOL ZERO
 WRITTEN BY: iCALLOG AI Screenplay Engine
 GENRE: Cyberpunk Sci-Fi
@@ -539,6 +563,17 @@ Access Granted. Master Protocol V18 Initialized.`);
           onNotify={onNotify}
         />
       )}
+
+      <InlineGenreDescriptionBox
+        studioName="Film & Series Studio"
+        modality="film"
+        currentPrompt={logline}
+        onApplyStructuredPrompt={(composed, meta) => {
+          setLogline(composed);
+          setTone(`${meta.moodId.replace(/_/g, ' ')} — ${meta.description.slice(0, 80)}`);
+          onNotify('Genre & Description Applied!', 'Screenplay logline & tone structured from your Genre, Theme & Description.', 'success');
+        }}
+      />
 
       {/* ========================================================================= */}
       {/* TAB 1: SCRIPT WRITING ENGINE */}

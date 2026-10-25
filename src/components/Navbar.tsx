@@ -41,6 +41,10 @@ import {
   Share2,
   Users,
   Gamepad2,
+  Sun,
+  Moon,
+  Palette,
+  Compass,
 } from 'lucide-react';
 import { UserProfile, ActiveTab, ProjectItem } from '../types.ts';
 import { useLanguage } from '../context/LanguageContext.tsx';
@@ -53,6 +57,7 @@ import {
   VoiceNavState,
 } from '../lib/voiceNavigation.ts';
 import { sanitizeInput, checkRateLimit, setSecureLocalItem, getSecureLocalItem } from '../lib/securitySanitizer.ts';
+import { APP_UI_THEMES } from '../lib/genreThemeCatalog.ts';
 
 export type SearchFilterType = 'all' | 'projects' | 'tools' | 'docs';
 
@@ -77,6 +82,10 @@ interface NavbarProps {
   setActiveTab: (tab: ActiveTab) => void;
   isDarkMode: boolean;
   toggleDarkMode: () => void;
+  activeThemeId?: string;
+  onSelectAppTheme?: (themeId: string) => void;
+  lightBgColor?: string;
+  setLightBgColor?: (color: string) => void;
   openAdminModal: () => void;
   openHistoryModal: () => void;
   openProfileModal: (tab?: ProfileTab) => void;
@@ -93,6 +102,10 @@ export const Navbar: React.FC<NavbarProps> = ({
   setActiveTab,
   isDarkMode,
   toggleDarkMode,
+  activeThemeId = 'light_genz_pop',
+  onSelectAppTheme,
+  lightBgColor = '#f3f0ff',
+  setLightBgColor,
   openAdminModal,
   openHistoryModal,
   openProfileModal,
@@ -104,6 +117,7 @@ export const Navbar: React.FC<NavbarProps> = ({
 }) => {
   const { t, currentLangOption } = useLanguage();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [isThemePaletteOpen, setIsThemePaletteOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [selectedFilter, setSelectedFilter] = useState<SearchFilterType>('all');
@@ -1008,8 +1022,9 @@ Thank you for building with AI Studio!
   // Primary Navigation Tabs
   const tabs: { id: ActiveTab; label: string; icon: string; badge?: string }[] = [
     { id: 'role_dashboard', label: 'Dashboard', icon: getPersonaConfig(user.personaType).badgeEmoji || '✨', badge: getPersonaConfig(user.personaType).badgeLabel },
-    { id: 'projects_hub', label: t('nav_projects_hub'), icon: '📁', badge: 'Hub' },
+    { id: 'latest_releases', label: 'Latest Releases', icon: '🧭', badge: 'New' },
     { id: 'game_studio', label: 'AI Game Maker', icon: '🎮', badge: 'Play & Build' },
+    { id: 'projects_hub', label: t('nav_projects_hub'), icon: '📁', badge: 'Hub' },
     { id: 'time_capsule', label: 'Time Capsule', icon: '⏳', badge: '200-Yr Vault' },
     { id: 'digital_twin', label: 'Digital Twin AI', icon: '🧬', badge: 'Hologram' },
     { id: 'neural_cinema', label: 'Neural Cinema', icon: '🧠', badge: 'Mind-to-Film' },
@@ -1060,21 +1075,21 @@ Thank you for building with AI Studio!
       id="main-header"
       className="sticky top-0 z-50 backdrop-blur-xl border-b transition-colors duration-300 bg-[#0b0f19]/90 border-slate-800/80"
     >
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="flex items-center justify-between h-16 gap-3">
+      <div className="max-w-7xl mx-auto px-2.5 sm:px-6 lg:px-8">
+        <div className="flex items-center justify-between h-14 sm:h-16 gap-2 sm:gap-3">
           {/* Brand Logo & Left Hamburger Menu */}
-          <div className="flex items-center gap-2.5 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
             {/* Hamburger Menu Toggle (- - -) Button Placed to the Left of iCALLOG Symbol */}
             <button
               id="main-hamburger-menu-btn"
               onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
               title="Toggle Studio Menu"
-              className="p-2 rounded-xl bg-slate-900/80 hover:bg-slate-800 text-slate-300 hover:text-cyan-400 border border-slate-800 hover:border-cyan-500/40 transition-all flex items-center justify-center group shadow-sm"
+              className="p-1.5 sm:p-2 rounded-xl bg-slate-900/80 hover:bg-slate-800 text-slate-300 hover:text-cyan-400 border border-slate-800 hover:border-cyan-500/40 transition-all flex items-center justify-center group shadow-sm"
             >
               {mobileMenuOpen ? (
-                <X className="w-5 h-5 text-cyan-400 transition-transform duration-200" />
+                <X className="w-4 h-4 sm:w-5 sm:h-5 text-cyan-400 transition-transform duration-200" />
               ) : (
-                <Menu className="w-5 h-5 group-hover:scale-110 transition-transform duration-200" />
+                <Menu className="w-4 h-4 sm:w-5 sm:h-5 group-hover:scale-110 transition-transform duration-200" />
               )}
             </button>
 
@@ -1084,18 +1099,49 @@ Thank you for building with AI Studio!
                 setActiveTab('projects_hub');
                 setMobileMenuOpen(false);
               }}
-              title="iCallog - Open My Projects & Blank Workspace"
-              className="flex items-center gap-2 group text-left focus:outline-none shrink-0"
+              title="ICALL-OG - Open My Projects & Blank Workspace"
+              className="flex items-center gap-1.5 sm:gap-2 group text-left focus:outline-none shrink-0"
             >
-              <div className="flex items-center gap-2">
-                <div className="w-9 h-9 rounded-xl bg-gradient-to-tr from-indigo-600 via-purple-600 to-cyan-400 flex items-center justify-center shadow-lg shadow-indigo-500/25 group-hover:scale-105 transition-transform">
-                  <Sparkles className="w-4 h-4 text-white animate-pulse" />
+              <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+                <div
+                  style={{
+                    backgroundImage: isDarkMode
+                      ? 'linear-gradient(135deg, #4f46e5 0%, #9333ea 50%, #06b6d4 100%)'
+                      : 'var(--app-brand-gradient, linear-gradient(135deg, #6d28d9 0%, #db2777 55%, #f43f5e 100%))',
+                  }}
+                  className="w-7 h-7 sm:w-9 sm:h-9 rounded-xl flex items-center justify-center shadow-lg group-hover:scale-105 transition-transform shrink-0"
+                >
+                  <Sparkles className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-white" />
                 </div>
-                <div className="hidden sm:block text-left">
-                  <span className="font-extrabold tracking-wider text-base font-['Syne'] bg-gradient-to-r from-white via-indigo-200 to-cyan-400 bg-clip-text text-transparent leading-none">
-                    ICALLOG
+                <div className="flex flex-col text-left shrink-0 pr-0.5 sm:pr-1">
+                  <span className="inline-flex items-center font-extrabold tracking-tight text-sm sm:text-lg whitespace-nowrap leading-snug select-none">
+                    <span
+                      style={{
+                        color: isDarkMode ? '#ffffff' : 'var(--app-ink-primary, #140e2e)',
+                      }}
+                    >
+                      ICALL
+                    </span>
+                    <span
+                      style={{
+                        color: isDarkMode ? '#22d3ee' : 'var(--app-accent-secondary, #f43f5e)',
+                      }}
+                      className="mx-0.5 font-black"
+                    >
+                      -
+                    </span>
+                    <span
+                      style={{
+                        backgroundImage: isDarkMode
+                          ? 'linear-gradient(135deg, #22d3ee 0%, #a855f7 55%, #ec4899 100%)'
+                          : 'var(--app-brand-gradient, linear-gradient(135deg, #6d28d9 0%, #db2777 55%, #f43f5e 100%))',
+                      }}
+                      className="brand-wordmark-og bg-clip-text text-transparent pr-0.5 font-black"
+                    >
+                      OG
+                    </span>
                   </span>
-                  <p className="text-[9px] text-slate-400 tracking-tight leading-none mt-0.5">
+                  <p className="hidden sm:block text-[9px] text-slate-400 tracking-tight leading-none mt-0.5 whitespace-nowrap">
                     Cinema, Office & WebGL Studio
                   </p>
                 </div>
@@ -1357,23 +1403,177 @@ Thank you for building with AI Studio!
                 id="omni-enhance-nav-btn"
                 onClick={openOmniEnhanceModal}
                 title="✨ Omni Enhance AI (यूनिवर्सल प्रॉम्प्ट बूस्टर - Image, Video, Music, Docs, 3D)"
-                className="relative group p-1.5 sm:px-2.5 sm:py-1 rounded-xl bg-gradient-to-r from-cyan-500 via-indigo-600 to-purple-600 hover:from-cyan-400 hover:to-indigo-500 text-white font-bold text-xs shadow-lg shadow-cyan-950/50 flex items-center justify-center gap-1.5 transition-all hover:scale-105 border border-cyan-400/50 cursor-pointer overflow-hidden"
+                className="relative group px-1.5 py-0.5 h-6 rounded-lg bg-gradient-to-r from-cyan-500 via-indigo-600 to-purple-600 hover:from-cyan-400 hover:to-indigo-500 text-white font-bold text-[10px] shadow-md shadow-cyan-950/40 flex items-center justify-center gap-1 transition-all hover:scale-105 border border-cyan-400/50 cursor-pointer overflow-hidden shrink-0"
               >
                 {/* Radiant Shimmer Sweep */}
                 <div className="absolute inset-0 bg-gradient-to-r from-transparent via-white/20 to-transparent -translate-x-full group-hover:translate-x-full transition-transform duration-700 pointer-events-none" />
 
                 {/* Sparkling Icon Symbol with Ping Beacon */}
                 <div className="relative flex items-center justify-center">
-                  <Sparkles className="w-3.5 h-3.5 text-amber-300 animate-pulse group-hover:rotate-12 transition-transform" />
-                  <span className="absolute -top-1 -right-1 w-1.5 h-1.5 rounded-full bg-cyan-300 animate-ping" />
+                  <Sparkles className="w-2.5 h-2.5 text-amber-300 animate-pulse group-hover:rotate-12 transition-transform" />
+                  <span className="absolute -top-0.5 -right-0.5 w-1 h-1 rounded-full bg-cyan-300 animate-ping" />
                 </div>
 
                 {/* Symbolic Badge Label */}
-                <span className="font-['Syne'] font-extrabold tracking-wider text-[11px] bg-clip-text text-transparent bg-gradient-to-r from-white via-cyan-100 to-amber-200 hidden sm:inline">
-                  ✨ Omni
+                <span className="font-['Syne'] font-bold tracking-tight text-[9px] leading-none text-white hidden sm:inline">
+                  Omni
                 </span>
               </button>
             )}
+
+            {/* Quick Latest Releases Button */}
+            <button
+              id="navbar-latest-releases-btn"
+              onClick={() => setActiveTab('latest_releases')}
+              title="Latest Movies, Series, Anime, Cartoons, Games & Songs"
+              className="p-1.5 rounded-lg bg-slate-900/90 hover:bg-slate-800 border border-slate-700/80 text-cyan-300 transition-all hover:scale-105 flex items-center justify-center cursor-pointer"
+            >
+              <Compass className="w-3.5 h-3.5" />
+            </button>
+
+            {/* Complete App Theme Switcher (8 Next-Gen Light Combos + 4 Dark Themes + Custom Tint) */}
+            <div className="relative flex items-center gap-1">
+              <button
+                id="navbar-theme-toggle-btn"
+                onClick={toggleDarkMode}
+                title={isDarkMode ? 'Switch to Next-Gen Light Theme Combo' : 'Switch to Dark Theme'}
+                className="p-1.5 rounded-lg bg-slate-900/90 hover:bg-slate-800 border border-slate-700/80 text-amber-300 transition-all hover:scale-105 flex items-center justify-center cursor-pointer"
+              >
+                {isDarkMode ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
+              </button>
+
+              <button
+                id="navbar-light-color-picker-btn"
+                onClick={() => setIsThemePaletteOpen((prev) => !prev)}
+                title="Change Light & Dark Color Combinations"
+                className="px-2 py-1 rounded-lg bg-slate-900/90 hover:bg-slate-800 border border-slate-700/80 text-cyan-300 transition-all hover:scale-105 flex items-center gap-1 text-[11px] font-bold cursor-pointer"
+              >
+                <Palette className="w-3.5 h-3.5" />
+                <span className="hidden xl:inline">Themes</span>
+              </button>
+
+              {isThemePaletteOpen && (
+                <div className="absolute right-0 top-10 z-[110] w-80 sm:w-96 max-h-[82vh] overflow-y-auto p-4 rounded-2xl bg-slate-950 border border-slate-700 shadow-2xl space-y-3.5 keep-dark-stage">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <span className="text-xs font-bold text-white block">Studio Color Combinations</span>
+                      <span className="text-[10px] text-slate-400">Next-Gen Light Combos & Dark Themes</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setIsThemePaletteOpen(false)}
+                      className="px-2 py-1 rounded-lg bg-slate-800 text-xs text-slate-300 hover:text-white cursor-pointer"
+                    >
+                      Close
+                    </button>
+                  </div>
+
+                  {/* 8 Next-Gen Multi-Color Light Combinations */}
+                  <div className="space-y-2">
+                    <div className="text-[10px] font-mono text-pink-400 uppercase font-bold">
+                      Next-Gen Light Color Combinations (8 Styles)
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      {APP_UI_THEMES.filter((t) => t.mode === 'light').map((th) => {
+                        const selected = !isDarkMode && activeThemeId === th.id;
+                        return (
+                          <button
+                            key={th.id}
+                            type="button"
+                            onClick={() => {
+                              if (onSelectAppTheme) onSelectAppTheme(th.id);
+                            }}
+                            style={{
+                              backgroundImage: th.heroGradient,
+                              borderColor: selected ? th.accentHex : th.borderStrong,
+                            }}
+                            className={`p-2.5 rounded-xl border-2 text-left transition-all cursor-pointer ${
+                              selected ? 'ring-2 ring-pink-400/60 scale-[1.02]' : 'hover:scale-[1.01]'
+                            }`}
+                          >
+                            {/* Dual-Color Combination Swatch Strip */}
+                            <div
+                              style={{ backgroundImage: th.brandGradient }}
+                              className="h-2 w-full rounded-full mb-1.5 shadow-xs"
+                            />
+                            <div className="text-[11px] font-extrabold leading-tight" style={{ color: th.inkPrimary }}>
+                              {th.name}
+                            </div>
+                            <div className="flex items-center justify-between mt-1">
+                              <span className="text-[9px] font-bold" style={{ color: th.accentHex }}>
+                                {th.previewBadge}
+                              </span>
+                              <span className="flex items-center gap-1">
+                                <span
+                                  className="w-2.5 h-2.5 rounded-full border border-white shadow-xs"
+                                  style={{ backgroundColor: th.accentHex }}
+                                />
+                                <span
+                                  className="w-2.5 h-2.5 rounded-full border border-white shadow-xs"
+                                  style={{ backgroundColor: th.accentSecondaryHex }}
+                                />
+                              </span>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Dark Mode Complete Themes */}
+                  <div className="space-y-2 pt-2 border-t border-slate-800">
+                    <div className="text-[10px] font-mono text-cyan-400 uppercase font-bold">
+                      Dark Mode Combinations
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      {APP_UI_THEMES.filter((t) => t.mode === 'dark').map((th) => {
+                        const selected = isDarkMode && activeThemeId === th.id;
+                        return (
+                          <button
+                            key={th.id}
+                            type="button"
+                            onClick={() => {
+                              if (onSelectAppTheme) onSelectAppTheme(th.id);
+                            }}
+                            style={{
+                              backgroundImage: th.heroGradient,
+                              borderColor: selected ? th.accentHex : th.borderStrong,
+                            }}
+                            className={`p-2.5 rounded-xl border-2 text-left transition-all cursor-pointer ${
+                              selected ? 'ring-2 ring-cyan-400/60 scale-[1.02]' : 'hover:scale-[1.01]'
+                            }`}
+                          >
+                            <div
+                              style={{ backgroundImage: th.brandGradient }}
+                              className="h-1.5 w-full rounded-full mb-1.5"
+                            />
+                            <div className="text-[11px] font-bold leading-tight text-white">{th.name}</div>
+                            <div className="text-[9px] font-semibold mt-0.5" style={{ color: th.accentHex }}>
+                              {th.previewBadge}
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Custom Light Theme Color Picker */}
+                  <div className="pt-2 border-t border-slate-800 flex items-center justify-between gap-2">
+                    <span className="text-xs text-slate-300">Custom Base Canvas Tint</span>
+                    <input
+                      type="color"
+                      aria-label="Pick Custom Light Theme Color"
+                      value={lightBgColor}
+                      onChange={(e) => {
+                        if (isDarkMode) toggleDarkMode();
+                        if (setLightBgColor) setLightBgColor(e.target.value);
+                      }}
+                      className="w-10 h-7 rounded cursor-pointer border border-slate-600"
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
 
             {/* Secret Admin Override Logo */}
             <button

@@ -1,6 +1,7 @@
 export type ActiveTab =
   | 'welcome_blog'
   | 'role_dashboard'
+  | 'latest_releases'
   | 'game_studio'
   | 'time_capsule'
   | 'digital_twin'

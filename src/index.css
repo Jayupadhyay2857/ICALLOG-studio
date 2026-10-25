@@ -22,7 +22,7 @@ canvas {
   }
 }
 
-/* Gorgeous Global Custom Scrollbars for Entire Website (Up-to-Down & Left-to-Right) */
+/* Global Custom Scrollbars (Dark Mode Default) */
 ::-webkit-scrollbar {
   width: 10px;
   height: 10px;
@@ -38,4 +38,220 @@ canvas {
 }
 ::-webkit-scrollbar-thumb:hover {
   background: linear-gradient(135deg, #22d3ee, #818cf8);
+}
+
+/* ==========================================================================
+   DARK THEME PALETTE ENGINE (.theme-dark-custom)
+   Allows Cyber Obsidian, Midnight Synthwave, Emerald Matrix & Crimson 18+ Dark Themes
+   ========================================================================== */
+.theme-dark-custom {
+  background-color: var(--app-bg-main, #060911) !important;
+  color: var(--app-ink-primary, #f1f5f9) !important;
+}
+
+.theme-dark-custom :is(
+  .bg-slate-950,
+  .bg-slate-950\/95,
+  .bg-slate-950\/90,
+  .bg-slate-900,
+  .bg-slate-900\/95,
+  .bg-slate-900\/90,
+  .bg-slate-900\/80,
+  .bg-\[\#090d16\]\/95
+):not(canvas):not(video) {
+  background-color: var(--app-bg-surface, #0f172a) !important;
+}
+
+/* ==========================================================================
+   NEXT-GEN MULTI-COLOR LIGHT MODE THEME ENGINE (.theme-light)
+   Delivers curated Gen-Z / Studio 2-to-3 color combinations (Base Canvas +
+   Crisp Pearl Cards + Dual-Accent Mesh Banners + Vivid Gradient Active Controls)
+   with deep ink typography so every element pops with modern style & clarity.
+   ========================================================================== */
+.theme-light {
+  background-color: var(--app-bg-main, #f3f0ff) !important;
+  color: var(--app-ink-primary, #140e2e) !important;
+}
+
+.theme-light ::-webkit-scrollbar-track {
+  background: color-mix(in srgb, var(--app-bg-main, #f3f0ff) 70%, #e2e8f0);
+}
+.theme-light ::-webkit-scrollbar-thumb {
+  background: var(--app-brand-gradient, linear-gradient(135deg, #6d28d9, #f43f5e));
+  border-color: color-mix(in srgb, var(--app-bg-main, #f3f0ff) 70%, #e2e8f0);
+}
+
+/* Frosted Daylight Header & Sub-Navbar with Tinted Accent Border */
+.theme-light #main-header {
+  background-color: var(--app-bg-header, rgba(255, 255, 255, 0.90)) !important;
+  border-bottom-color: var(--app-border-strong, #c4b5fd) !important;
+  box-shadow: 0 4px 24px -6px color-mix(in srgb, var(--app-accent-primary, #6d28d9) 14%, transparent) !important;
+}
+
+/* Remap Dark Slate & Black Containers to Crisp Pearl Surfaces against Tinted Canvas */
+.theme-light :is(
+  .bg-slate-950,
+  .bg-slate-950\/95,
+  .bg-slate-950\/90,
+  .bg-slate-950\/85,
+  .bg-slate-950\/80,
+  .bg-slate-950\/70,
+  .bg-slate-950\/60,
+  .bg-slate-950\/50,
+  .bg-slate-950\/40,
+  .bg-slate-900,
+  .bg-slate-900\/95,
+  .bg-slate-900\/90,
+  .bg-slate-900\/80,
+  .bg-slate-900\/75,
+  .bg-slate-900\/70,
+  .bg-slate-900\/60,
+  .bg-slate-900\/50,
+  .bg-slate-900\/40,
+  .bg-black\/40,
+  .bg-black\/50,
+  .bg-black\/60,
+  .bg-\[\#0b0f19\]\/90,
+  .bg-\[\#090d16\]\/95,
+  .bg-\[\#070b12\]
+):not(canvas):not(video):not(.keep-dark-stage):not(.keep-dark-stage *) {
+  background-color: var(--app-bg-surface, #ffffff) !important;
+  background-image: none !important;
+  box-shadow: 0 4px 20px -4px color-mix(in srgb, var(--app-accent-primary, #6d28d9) 10%, rgba(15, 23, 42, 0.05));
+}
+
+/* Multi-Color Daylight Mesh Gradients for Hero Cards, Banners & Studio Bars */
+.theme-light :is(
+  [class*="from-slate-950"],
+  [class*="from-slate-900"],
+  [class*="from-indigo-950"]
+):not(.keep-dark-stage):not(.keep-dark-stage *) {
+  background-image: var(
+    --app-hero-gradient,
+    linear-gradient(135deg, #ffffff 0%, #ede9fe 52%, #ffe4e6 100%)
+  ) !important;
+  box-shadow: 0 8px 28px -6px color-mix(in srgb, var(--app-accent-primary, #6d28d9) 14%, transparent) !important;
+}
+
+/* Sync Primary Active Tabs & Gradient Action Buttons to Selected Combo's Brand Gradient */
+.theme-light :is(
+  [class*="from-indigo-600"][class*="to-cyan-600"],
+  [class*="from-cyan-500"][class*="to-indigo-600"],
+  [class*="from-cyan-600"][class*="to-indigo-600"]
+):not(.keep-dark-stage):not(.keep-dark-stage *) {
+  background-image: var(
+    --app-brand-gradient,
+    linear-gradient(135deg, #6d28d9 0%, #db2777 55%, #f43f5e 100%)
+  ) !important;
+  color: #ffffff !important;
+  border-color: transparent !important;
+  box-shadow: 0 6px 18px -4px color-mix(in srgb, var(--app-accent-primary, #6d28d9) 38%, transparent) !important;
+}
+
+/* Vivid Multi-Tone Gradient Headlines in Light Mode (Zero Washout) */
+.theme-light .bg-clip-text.text-transparent:not(.brand-wordmark-og):not(.keep-dark-stage *) {
+  background-image: var(
+    --app-brand-gradient,
+    linear-gradient(135deg, #6d28d9 0%, #db2777 55%, #f43f5e 100%)
+  ) !important;
+}
+
+/* Remap Secondary Controls, Chip Surfaces & Tinted Badges to Elevated Accent Tint */
+.theme-light :is(
+  .bg-slate-800,
+  .bg-slate-800\/90,
+  .bg-slate-800\/80,
+  .bg-slate-800\/70,
+  .bg-slate-800\/60,
+  .bg-slate-800\/50,
+  .bg-indigo-950\/80,
+  .bg-indigo-950\/60,
+  .bg-cyan-950\/80,
+  .bg-cyan-950\/70,
+  .bg-emerald-950\/80,
+  .bg-emerald-950\/90,
+  .bg-rose-950\/90,
+  .bg-rose-950\/80,
+  .bg-rose-950\/70,
+  .bg-amber-950\/90,
+  .bg-purple-950\/80
+):not(canvas):not(video):not(.keep-dark-stage):not(.keep-dark-stage *) {
+  background-color: var(--app-bg-elevated, #ede9fe) !important;
+}
+
+/* Inputs, Selects & Textareas in Light Mode */
+.theme-light :is(
+  input:not([type="color"]):not([type="range"]):not([type="checkbox"]),
+  select,
+  textarea
+):not(.keep-dark-stage *) {
+  background-color: var(--app-bg-input, #ffffff) !important;
+  color: var(--app-ink-primary, #140e2e) !important;
+  border-color: var(--app-border-strong, #c4b5fd) !important;
+}
+.theme-light :is(input, textarea):not(.keep-dark-stage *)::placeholder {
+  color: #64748b !important;
+}
+
+/* Crisp Tinted Borders in Light Mode */
+.theme-light :is(
+  .border-slate-800,
+  .border-slate-800\/80,
+  .border-slate-700,
+  .border-slate-700\/80,
+  .border-indigo-500\/30,
+  .border-indigo-500\/40
+):not(.keep-dark-stage *) {
+  border-color: var(--app-border-strong, #c4b5fd) !important;
+}
+
+/* High-Contrast Typography Remapping (Preserves White Text on Solid Vibrant Buttons) */
+.theme-light :is(.text-white, .text-slate-100, .text-slate-200):not(
+  .bg-cyan-500, .bg-cyan-600, .bg-indigo-600, .bg-purple-600, .bg-rose-600, .bg-emerald-600, .bg-sky-600, .bg-pink-600, .bg-amber-600,
+  [class*="from-cyan-500"], [class*="from-cyan-600"], [class*="from-indigo-600"], [class*="from-purple-600"], [class*="from-rose-500"], [class*="from-rose-600"], [class*="from-emerald-500"],
+  .bg-cyan-500 *, .bg-cyan-600 *, .bg-indigo-600 *, .bg-purple-600 *, .bg-rose-600 *, .bg-emerald-600 *, .bg-sky-600 *, .bg-pink-600 *, .bg-amber-600 *,
+  [class*="from-cyan-500"] *, [class*="from-cyan-600"] *, [class*="from-indigo-600"] *, [class*="from-purple-600"] *, [class*="from-rose-500"] *, [class*="from-rose-600"] *, [class*="from-emerald-500"] *,
+  .keep-dark-stage, .keep-dark-stage *
+) {
+  color: var(--app-ink-primary, #140e2e) !important;
+}
+
+.theme-light .text-slate-300:not(.keep-dark-stage *) {
+  color: #1e293b !important;
+}
+
+.theme-light :is(.text-slate-400, .text-slate-500):not(.keep-dark-stage *) {
+  color: #475569 !important;
+}
+
+/* Deep Saturated Accent Colors Harmonized with Active Combo */
+.theme-light :is(.text-cyan-200, .text-cyan-300, .text-cyan-400, .text-sky-300, .text-sky-400):not(
+  [class*="from-cyan-"] *, .bg-indigo-600 *, .keep-dark-stage *
+) {
+  color: var(--app-accent-primary, #6d28d9) !important;
+}
+.theme-light :is(.text-emerald-200, .text-emerald-300, .text-emerald-400, .text-teal-300, .text-lime-300):not(
+  .bg-emerald-600 *, .keep-dark-stage *
+) {
+  color: #047857 !important;
+}
+.theme-light :is(.text-amber-200, .text-amber-300, .text-amber-400, .text-yellow-300, .text-orange-300):not(
+  [class*="from-cyan-"] *, .keep-dark-stage *
+) {
+  color: #c2410c !important;
+}
+.theme-light :is(.text-indigo-200, .text-indigo-300, .text-indigo-400, .text-purple-300, .text-purple-400, .text-violet-300):not(
+  .bg-indigo-600 *, .bg-purple-600 *, .keep-dark-stage *
+) {
+  color: var(--app-accent-primary, #6d28d9) !important;
+}
+.theme-light :is(.text-rose-200, .text-rose-300, .text-rose-400, .text-pink-300, .text-pink-400, .text-fuchsia-300):not(
+  .bg-rose-600 *, .bg-pink-600 *, .keep-dark-stage *
+) {
+  color: var(--app-accent-secondary, #e11d48) !important;
+}
+
+/* Preserve Interactive Game, Video & 3D Canvas Stage Contrast */
+.theme-light canvas {
+  background-color: #070b14 !important;
 }

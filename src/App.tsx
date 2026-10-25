@@ -62,6 +62,11 @@ import { QuantumDirectorStudio } from './components/QuantumDirectorStudio.tsx';
 import { ExoplanetStudio } from './components/ExoplanetStudio.tsx';
 import { HoloSculptStudio } from './components/HoloSculptStudio.tsx';
 import { VoiceCloneStudio } from './components/VoiceCloneStudio.tsx';
+import { UniversalStudioPromptBar } from './components/UniversalStudioPromptBar.tsx';
+import { LatestReleasesStudio } from './components/LatestReleasesStudio.tsx';
+import { GlobalAssetVaultStudio } from './components/GlobalAssetVaultStudio.tsx';
+import { GenreDescriptionModal } from './components/GenreDescriptionModal.tsx';
+import { APP_UI_THEMES } from './lib/genreThemeCatalog.ts';
 import { getUserStateFromIDB } from './lib/offlineIndexedDB.ts';
 import { registerVoiceHandlers } from './lib/voiceNavigation.ts';
 import { executeAutoSave, extendSessionToken } from './lib/sessionManager.ts';
@@ -106,8 +111,58 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<ActiveTab>('welcome_blog');
   const [officeSubTab, setOfficeSubTab] = useState<'docs' | 'ppt' | 'excel'>('docs');
   const [designSubTab, setDesignSubTab] = useState<'favicon' | 'badges' | 'business_cards' | 'resume'>('favicon');
-  const [isDarkMode, setIsDarkMode] = useState(true);
+  const [isDarkMode, setIsDarkMode] = useState<boolean>(() => {
+    try {
+      const savedTheme = localStorage.getItem('icallog_theme_mode_v1');
+      return savedTheme ? savedTheme === 'dark' : true;
+    } catch {
+      return true;
+    }
+  });
+  const [activeThemeId, setActiveThemeId] = useState<string>(() => {
+    try {
+      return localStorage.getItem('icallog_app_theme_id_v2') || 'light_genz_pop';
+    } catch {
+      return 'light_genz_pop';
+    }
+  });
+  const [lightBgColor, setLightBgColor] = useState<string>(() => {
+    try {
+      return localStorage.getItem('icallog_light_bg_color_v2') || '#f3f0ff';
+    } catch {
+      return '#f3f0ff';
+    }
+  });
   const [toasts, setToasts] = useState<Toast[]>([]);
+
+  const currentThemePreset =
+    APP_UI_THEMES.find((t) => t.id === activeThemeId) ||
+    (isDarkMode ? APP_UI_THEMES.find((t) => t.mode === 'dark')! : APP_UI_THEMES[0]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('icallog_theme_mode_v1', isDarkMode ? 'dark' : 'light');
+      localStorage.setItem('icallog_app_theme_id_v2', activeThemeId);
+      localStorage.setItem('icallog_light_bg_color_v2', lightBgColor);
+      const effectiveBg = !isDarkMode ? lightBgColor : currentThemePreset.mode === 'dark' ? currentThemePreset.bgMain : '#060911';
+      document.documentElement.style.backgroundColor = effectiveBg;
+      document.body.style.backgroundColor = effectiveBg;
+    } catch {
+      // ignore
+    }
+  }, [isDarkMode, activeThemeId, lightBgColor, currentThemePreset]);
+
+  const handleSelectAppTheme = (themeId: string) => {
+    const found = APP_UI_THEMES.find((t) => t.id === themeId);
+    if (!found) return;
+    setActiveThemeId(found.id);
+    if (found.mode === 'light') {
+      setIsDarkMode(false);
+      setLightBgColor(found.bgMain);
+    } else {
+      setIsDarkMode(true);
+    }
+  };
 
   const handleSelectSubTab = (tab: ActiveTab, subTab: string) => {
     setActiveTab(tab);
@@ -385,13 +440,74 @@ export default function App() {
       initialLanguage={user.language}
       onLanguageChange={(lang) => handleUpdateUser({ ...user, language: lang })}
     >
-      <div className={`min-h-screen ${isDarkMode ? 'bg-[#060911] text-slate-100' : 'bg-slate-50 text-slate-900'} flex flex-col font-sans transition-colors duration-300`}>
-        {/* Dynamic Background Mesh Gradients */}
-      <div className="fixed inset-0 pointer-events-none z-0 overflow-hidden">
-        <div className="absolute -top-40 -left-40 w-96 h-96 bg-indigo-600/15 rounded-full blur-3xl" />
-        <div className="absolute top-1/3 -right-40 w-[30rem] h-[30rem] bg-cyan-500/10 rounded-full blur-3xl" />
-        <div className="absolute -bottom-40 left-1/3 w-96 h-96 bg-purple-600/10 rounded-full blur-3xl" />
-      </div>
+      <div
+        style={
+          !isDarkMode
+            ? ({
+                '--app-bg-main': lightBgColor,
+                '--app-bg-header':
+                  currentThemePreset.mode === 'light' && currentThemePreset.bgMain.toLowerCase() === lightBgColor.toLowerCase()
+                    ? currentThemePreset.bgHeader
+                    : 'rgba(255, 255, 255, 0.90)',
+                '--app-bg-surface':
+                  currentThemePreset.mode === 'light' && currentThemePreset.bgMain.toLowerCase() === lightBgColor.toLowerCase()
+                    ? currentThemePreset.bgSurface
+                    : '#ffffff',
+                '--app-bg-elevated':
+                  currentThemePreset.mode === 'light' && currentThemePreset.bgMain.toLowerCase() === lightBgColor.toLowerCase()
+                    ? currentThemePreset.bgElevated
+                    : `color-mix(in srgb, ${lightBgColor} 72%, #e2e8f0)`,
+                '--app-bg-input': '#ffffff',
+                '--app-border-strong':
+                  currentThemePreset.mode === 'light' && currentThemePreset.bgMain.toLowerCase() === lightBgColor.toLowerCase()
+                    ? currentThemePreset.borderStrong
+                    : '#cbd5e1',
+                '--app-accent-primary':
+                  currentThemePreset.mode === 'light' ? currentThemePreset.accentHex : '#6d28d9',
+                '--app-accent-secondary':
+                  currentThemePreset.mode === 'light' ? currentThemePreset.accentSecondaryHex : '#f43f5e',
+                '--app-hero-gradient':
+                  currentThemePreset.mode === 'light' && currentThemePreset.bgMain.toLowerCase() === lightBgColor.toLowerCase()
+                    ? currentThemePreset.heroGradient
+                    : `linear-gradient(135deg, #ffffff 0%, ${lightBgColor} 55%, #ffe4e6 100%)`,
+                '--app-brand-gradient':
+                  currentThemePreset.mode === 'light'
+                    ? currentThemePreset.brandGradient
+                    : 'linear-gradient(135deg, #6d28d9 0%, #db2777 55%, #f43f5e 100%)',
+                '--app-ink-primary':
+                  currentThemePreset.mode === 'light' ? currentThemePreset.inkPrimary : '#140e2e',
+              } as React.CSSProperties)
+            : ({
+                '--app-bg-main': currentThemePreset.mode === 'dark' ? currentThemePreset.bgMain : '#060911',
+                '--app-bg-surface': currentThemePreset.mode === 'dark' ? currentThemePreset.bgSurface : '#0f172a',
+                '--app-accent-primary': currentThemePreset.mode === 'dark' ? currentThemePreset.accentHex : '#06b6d4',
+                '--app-accent-secondary': currentThemePreset.mode === 'dark' ? currentThemePreset.accentSecondaryHex : '#6366f1',
+                '--app-brand-gradient':
+                  currentThemePreset.mode === 'dark'
+                    ? currentThemePreset.brandGradient
+                    : 'linear-gradient(135deg, #06b6d4 0%, #6366f1 55%, #a855f7 100%)',
+                '--app-ink-primary': currentThemePreset.mode === 'dark' ? currentThemePreset.inkPrimary : '#f8fafc',
+              } as React.CSSProperties)
+        }
+        className={`min-h-screen ${
+          isDarkMode ? 'theme-dark-custom text-slate-100' : 'theme-light text-slate-900'
+        } flex flex-col font-sans transition-colors duration-300`}
+      >
+        {/* Dynamic Multi-Color Ambient Mesh Orbs */}
+        <div className="fixed inset-0 pointer-events-none z-0 overflow-hidden">
+          <div
+            style={{ backgroundColor: currentThemePreset.accentHex, opacity: isDarkMode ? 0.14 : 0.11 }}
+            className="absolute -top-40 -left-40 w-[28rem] h-[28rem] rounded-full blur-3xl transition-colors duration-500"
+          />
+          <div
+            style={{ backgroundColor: currentThemePreset.accentSecondaryHex, opacity: isDarkMode ? 0.12 : 0.10 }}
+            className="absolute top-1/3 -right-40 w-[30rem] h-[30rem] rounded-full blur-3xl transition-colors duration-500"
+          />
+          <div
+            style={{ backgroundColor: currentThemePreset.accentHex, opacity: isDarkMode ? 0.10 : 0.08 }}
+            className="absolute -bottom-40 left-1/3 w-96 h-96 rounded-full blur-3xl transition-colors duration-500"
+          />
+        </div>
 
       {/* Guest Session Auto-Expiry Warning & Management Banner */}
       <GuestSessionBanner
@@ -407,7 +523,22 @@ export default function App() {
         activeTab={activeTab}
         setActiveTab={setActiveTab}
         isDarkMode={isDarkMode}
-        toggleDarkMode={() => setIsDarkMode(!isDarkMode)}
+        toggleDarkMode={() => {
+          if (isDarkMode) {
+            const lightPreset = APP_UI_THEMES.find((t) => t.id === activeThemeId && t.mode === 'light') || APP_UI_THEMES[0];
+            setActiveThemeId(lightPreset.id);
+            setLightBgColor(lightPreset.bgMain);
+            setIsDarkMode(false);
+          } else {
+            const darkPreset = APP_UI_THEMES.find((t) => t.id === activeThemeId && t.mode === 'dark') || APP_UI_THEMES.find((t) => t.mode === 'dark')!;
+            setActiveThemeId(darkPreset.id);
+            setIsDarkMode(true);
+          }
+        }}
+        activeThemeId={activeThemeId}
+        onSelectAppTheme={handleSelectAppTheme}
+        lightBgColor={lightBgColor}
+        setLightBgColor={setLightBgColor}
         openAdminModal={() => setIsAdminModalOpen(true)}
         openHistoryModal={() => setIsHistoryModalOpen(true)}
         openProfileModal={(tab) => handleOpenProfileModal(tab)}
@@ -420,6 +551,21 @@ export default function App() {
 
       {/* Main Dynamic Viewport Workspace */}
       <main className="relative z-10 max-w-7xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-4 flex-1">
+        {/* Universal All-Genre Prompt Creator, Enhancer & Instant Dislike Fixer Across All Studios */}
+        <UniversalStudioPromptBar
+          activeTab={activeTab}
+          setActiveTab={setActiveTab}
+          user={user}
+          onNotify={notify}
+        />
+
+        {activeTab === 'latest_releases' && (
+          <LatestReleasesStudio
+            user={user}
+            setActiveTab={setActiveTab}
+            onNotify={notify}
+          />
+        )}
         {activeTab === 'role_dashboard' && (
           <RoleWorkspaceDashboard
             user={user}
@@ -665,21 +811,11 @@ export default function App() {
           />
         )}
         {activeTab === 'cloud_storage' && (
-          <div className="p-8 rounded-3xl bg-slate-900/60 border border-slate-800 text-center space-y-4">
-            <HardDrive className="w-12 h-12 text-cyan-400 mx-auto animate-pulse" />
-            <h3 className="text-base font-bold text-white font-['Syne']">
-              Cloud Vault & High-Performance Object Storage
-            </h3>
-            <p className="text-xs text-slate-400 max-w-md mx-auto">
-              Inspect your synchronized AWS S3 and Cloudinary asset representations, download high-res files, and manage your storage bucket.
-            </p>
-            <button
-              onClick={() => setIsHistoryModalOpen(true)}
-              className="px-5 py-2.5 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-bold shadow-lg shadow-cyan-900/30"
-            >
-              Open Cloud Vault Modal
-            </button>
-          </div>
+          <GlobalAssetVaultStudio
+            user={user}
+            setActiveTab={setActiveTab}
+            onNotify={notify}
+          />
         )}
       </main>
 
@@ -687,7 +823,7 @@ export default function App() {
       <footer className="relative z-10 border-t border-slate-800/80 bg-[#070b12] py-4">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col sm:flex-row items-center justify-between gap-3 text-[11px] text-slate-500">
           <div className="flex items-center gap-2 font-mono">
-            <span className="font-bold text-slate-300">ICALLOG</span>
+            <span className="font-bold text-slate-300">ICALL-OG</span>
             <span>•</span>
             <span>Three.js WebGL Engine</span>
             <span>•</span>
@@ -837,6 +973,9 @@ export default function App() {
         openVoiceHistory={() => setIsVoiceHistoryOpen(true)}
         user={user}
       />
+
+      {/* Global Genre, Theme & Description Box Wizard Modal (Triggers across all studios on prompt submit) */}
+      <GenreDescriptionModal />
 
       {/* Floating Toast Notification Stack */}
       <div className="fixed bottom-5 right-5 z-50 flex flex-col gap-2 max-w-sm pointer-events-none">

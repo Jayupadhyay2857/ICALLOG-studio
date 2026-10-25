@@ -29,6 +29,7 @@ import {
   TARGET_PLATFORMS,
 } from './SocialPlatformEditingToolbar.tsx';
 import { UniversalMediaCaptureToolbar } from './UniversalMediaCaptureToolbar.tsx';
+import { InlineGenreDescriptionBox } from './GenreDescriptionModal.tsx';
 import {
   SubjectFormCategory,
   SUBJECT_FORM_PRESETS,
@@ -895,6 +896,18 @@ export const ImageStudio: React.FC<ImageStudioProps> = ({
                   placeholder="Describe your vision (e.g., 'Motu Patlu in Furfuri Nagar', 'Chhota Bheem with laddoos', 'Cyberpunk city', 'Beautiful mountain valley')..."
                   className="w-full p-3 rounded-2xl bg-slate-950/80 border border-slate-800 text-slate-200 text-xs focus:outline-none focus:border-indigo-500 transition-colors"
                 />
+
+                <div className="mt-2">
+                  <InlineGenreDescriptionBox
+                    studioName="Image Studio"
+                    modality="image"
+                    currentPrompt={prompt}
+                    onApplyStructuredPrompt={(composed) => {
+                      setPrompt(composed);
+                      onNotify('Genre & Description Applied!', 'Image prompt updated strictly according to your Genre, Theme & Description.', 'success');
+                    }}
+                  />
+                </div>
 
                 {/* Universal Global Pop-Culture, Entertainment & World Franchise Quick Starters */}
                 <div className="mt-2 pt-2 border-t border-slate-900">

@@ -1,4 +1,4 @@
-import { GoogleGenAI } from '@google/genai';
+import { GoogleGenAI, Type } from '@google/genai';
 
 let aiClient: GoogleGenAI | null = null;
 
@@ -1837,5 +1837,562 @@ export async function generateAiSpeech(params: {
     modelUsed: 'icallog-harmonic-wav-synth',
   };
 }
+
+export interface RefineStudioPromptPayload {
+  currentPrompt: string;
+  fixInstruction?: string;
+  targetStudio?: string;
+  genre?: string;
+  lowLagMode?: boolean;
+}
+
+export async function refineStudioPromptInstant(payload: RefineStudioPromptPayload): Promise<{
+  refinedPrompt: string;
+  appliedChanges: string[];
+  modelUsed: string;
+}> {
+  const {
+    currentPrompt = '',
+    fixInstruction = '',
+    targetStudio = 'game_studio',
+    genre = 'arcade_fast',
+    lowLagMode = true,
+  } = payload;
+
+  const base = currentPrompt.trim() || 'Fast neon arcade adventure';
+  const fix = fixInstruction.trim();
+  const client = getGeminiClient();
+
+  if (client) {
+    const modelsToTry = ['gemini-3.8-flash', 'gemini-flash-latest'];
+    for (const modelName of modelsToTry) {
+      try {
+        const response = await client.models.generateContent({
+          model: modelName,
+          contents: [
+            {
+              role: 'user',
+              parts: [
+                {
+                  text: `You are an expert multi-modal creative studio prompt architect.
+Target Studio: ${targetStudio}
+Selected Genre/Mood: ${genre}
+Performance Mode: ${lowLagMode ? 'Ultra-Fast Low-Lag Lightweight Mode' : 'High-Detail Studio Mode'}
+Original Idea / Current Prompt: "${base}"
+${fix ? `User Disliked / Requested Instant Fix: "${fix}"` : 'Task: Expand and enhance this prompt with rich, actionable details tailored to the target studio.'}
+
+Rewrite and return ONLY the improved, expanded single-paragraph prompt in clear English (preserving any specific Hindi/Desi character names, songs, or cultural terms the user wrote). Incorporate the user's requested fix directly so the undesired aspect is replaced immediately.`,
+                },
+              ],
+            },
+          ],
+        });
+
+        const text = (response.text || '').trim().replace(/^["']|["']$/g, '');
+        if (text.length > 12) {
+          return {
+            refinedPrompt: text,
+            appliedChanges: [
+              fix ? `Applied fix: ${fix}` : 'Expanded core prompt details',
+              `Genre tuned: ${genre}`,
+              lowLagMode ? 'Optimized for fast low-lag execution' : 'Full studio fidelity enabled',
+            ],
+            modelUsed: modelName,
+          };
+        }
+      } catch (err) {
+        console.warn(`Gemini refineStudioPromptInstant (${modelName}) fallback:`, err);
+      }
+    }
+  }
+
+  const perfTag = lowLagMode
+    ? 'lightweight fast 60fps low-graphic arcade optimization, crisp responsive controls, zero lag on mobile and PC'
+    : 'cinematic high-detail studio fidelity, volumetric lighting, rich textures';
+  const genreTag = genre ? `${genre.replace(/_/g, ' ')} genre aesthetic` : 'all-genre creative style';
+  const fixClause = fix ? `, modified specifically to: ${fix}` : ', expanded with dynamic pacing, expressive style, and clear creative direction';
+
+  return {
+    refinedPrompt: `${base} — ${genreTag}, ${perfTag}${fixClause}.`,
+    appliedChanges: [
+      fix ? `Applied instant fix: ${fix}` : 'Expanded prompt structure',
+      `Genre: ${genre}`,
+      lowLagMode ? 'Low-lag fast mode active' : 'High-detail mode active',
+    ],
+    modelUsed: 'icallog-instant-prompt-architect',
+  };
+}
+
+export interface ReleaseRadarItem {
+  id: string;
+  title: string;
+  category: 'movie' | 'series' | 'animation' | 'cartoon' | 'anime' | 'game' | 'music' | '3d_docs';
+  genre: string;
+  region: string;
+  releaseWindow: string;
+  platform: string;
+  isExplicit18?: boolean;
+  summary: string;
+  highlights: string[];
+  creativePrompt: string;
+  songOrAudioVibe: string;
+  sourceUrl?: string;
+}
+
+const CURATED_LATEST_RELEASES: ReleaseRadarItem[] = [
+  {
+    id: 'rel_mov_1',
+    title: 'Dune: Messiah — IMAX Sci-Fi Epic',
+    category: 'movie',
+    genre: 'Sci-Fi / Action Epic',
+    region: 'Hollywood / Global',
+    releaseWindow: '2026 Tentpole Release',
+    platform: 'Theaters & IMAX',
+    summary: 'Monumental desert warfare, prophetic intrigue, and sweeping anamorphic sci-fi visuals across Arrakis.',
+    highlights: ['Anamorphic desert vistas', 'Hans-style tribal synth percussion', 'High-speed ornithopter dogfights'],
+    creativePrompt: 'Epic desert sci-fi battle over golden sand dunes with ornithopter flyers, amber haze, crisp 60fps action',
+    songOrAudioVibe: 'Deep desert taiko drums, duduk melody & sub-bass synth pulse (108 BPM)',
+  },
+  {
+    id: 'rel_mov_2',
+    title: 'War 2 / Alpha Universe Spy Thriller',
+    category: 'movie',
+    genre: 'Bollywood Mass Action / Spy',
+    region: 'India (Hindi / Pan-India)',
+    releaseWindow: 'New Theatrical & OTT Buzz',
+    platform: 'Theaters / Prime / YRF',
+    summary: 'High-octane global espionage chase sequences, rooftop combat, and chartbuster dance-anthem energy.',
+    highlights: ['Superbike highway chase', 'Bilingual mass dialogues', 'High-BPM dhol + electronic brass score'],
+    creativePrompt: 'High-speed supercar and jetpack spy chase across neon Mumbai and Tokyo rooftops, mass action blockbuster',
+    songOrAudioVibe: 'Bollywood EDM Spy Theme with dholak drops & electric guitar riffs (132 BPM)',
+  },
+  {
+    id: 'rel_ser_1',
+    title: 'Stranger Chronicles & Cyber Citadel S2',
+    category: 'series',
+    genre: 'Sci-Fi Mystery / Thriller Series',
+    region: 'Global OTT',
+    releaseWindow: 'Streaming Now — New Season',
+    platform: 'Netflix / Prime Video / JioHotstar',
+    summary: 'Episodic supernatural & cyber-thriller mystery with synthwave retro atmosphere and cliffhanger twists.',
+    highlights: ['8-episode binge arc', '80s analog synth soundtrack', 'Co-op squad survival mechanics'],
+    creativePrompt: 'Retro 80s neon town mystery at midnight with red lightning rift in sky, synthwave thriller atmosphere',
+    songOrAudioVibe: 'Retro analog arpeggiator synthwave theme (118 BPM)',
+  },
+  {
+    id: 'rel_ser_18',
+    title: 'Crimson Velvet: Midnight Syndicate (Uncensored 18+)',
+    category: 'series',
+    genre: 'Mature Neo-Noir / Dark Crime Thriller 18+',
+    region: 'Global OTT (18+ Mature)',
+    releaseWindow: 'New Unrated Streaming Drop',
+    platform: 'Adult / Mature OTT Originals',
+    isExplicit18: true,
+    summary: 'Unrestricted neo-noir underworld drama blending passionate intrigue, rain-soaked penthouse suspense, and visceral action.',
+    highlights: ['Uncensored 18+ noir storytelling', 'Moody crimson & cyan lighting', 'Sultry sax + dark trap soundtrack'],
+    creativePrompt: 'Mature 18+ neo-noir penthouse lounge in pouring neon rain, crimson velvet shadows, high-stakes crime thriller',
+    songOrAudioVibe: 'Dark sensual R&B trap beat with midnight saxophone solo (92 BPM)',
+  },
+  {
+    id: 'rel_ani_1',
+    title: 'Beyond the Spider-Verse / Wild Robot Next Chapter',
+    category: 'animation',
+    genre: '3D Stylized CGI Feature Animation',
+    region: 'Global Animation',
+    releaseWindow: 'Latest Animation Showcase',
+    platform: 'Theaters & Digital',
+    summary: 'Frame-stepped comic-book halftone shaders blended with painterly 3D lighting and kinetic acrobatics.',
+    highlights: ['Comic halftone + painterly 3D', 'Zero-lag stylized WebGL look', 'Dynamic parkour & web-swing physics'],
+    creativePrompt: 'Stylized comic-book 3D animated hero leaping across colorful futuristic skyline with halftone ink bursts',
+    songOrAudioVibe: 'Upbeat hip-hop breakbeat with orchestral strings (126 BPM)',
+  },
+  {
+    id: 'rel_car_1',
+    title: 'Motu Patlu: Cyber Furfuri Nagar & Toon All-Stars',
+    category: 'cartoon',
+    genre: 'Fast Comedy / Adventure Cartoon',
+    region: 'India & Global Kids/Family',
+    releaseWindow: 'New TV & Streaming Episodes',
+    platform: 'Nickelodeon / Cartoon Network / YouTube',
+    summary: 'Slapstick gadget chases, samosa power-ups, colorful 2D/3D toon physics, and instant arcade fun for every device.',
+    highlights: ['Fast colorful low-lag visuals', 'Samosa turbo boost mechanic', 'Catchy Hindi/English cartoon hook'],
+    creativePrompt: 'Colorful fast-paced cartoon runner chase in futuristic Furfuri Nagar market collecting golden samosas',
+    songOrAudioVibe: 'Playful bouncy cartoon dhol + xylophone comedy rhythm (136 BPM)',
+  },
+  {
+    id: 'rel_anm_1',
+    title: 'Demon Slayer: Infinity Castle & Solo Leveling Arise Arc',
+    category: 'anime',
+    genre: 'Shonen Dark Action Anime',
+    region: 'Japan / Global Simulcast',
+    releaseWindow: 'Top Seasonal Anime Release',
+    platform: 'Crunchyroll / Netflix / Theaters',
+    summary: 'Explosive katana breathing VFX, shadow monarch summons, shifting gravity castles, and 60fps boss raids.',
+    highlights: ['Fluid elemental sword slashes', 'Boss raid arena combat', 'Orchestral choir + rock anime OP'],
+    creativePrompt: 'Anime shadow swordsman unleashing glowing blue flame slash inside infinite shifting wooden castle arena',
+    songOrAudioVibe: 'High-energy J-Rock anime opening with taiko drums & violin solo (148 BPM)',
+  },
+  {
+    id: 'rel_gam_1',
+    title: 'GTA VI Vice Neon & Hyper-Arcade Indie Wave',
+    category: 'game',
+    genre: 'Open-World Racing / Fast Arcade Action',
+    region: 'Global Gaming (Mobile / PC / Console)',
+    releaseWindow: '2026 Hottest Gaming Radar',
+    platform: 'PS5 / Xbox / PC / Mobile Touch & Gamepad',
+    summary: 'Neon Vice highway turbo drifting, heist missions, and ultra-responsive controller + mobile touch arcade modes.',
+    highlights: ['Full Bluetooth Gamepad & Touch Joystick', 'Low-graphic 60fps arcade mode', 'Custom neon vehicle & weapon tuning'],
+    creativePrompt: 'Fast low-lag retro-neon Vice highway turbo car racing game with nitro boosts, police chases, and synthwave',
+    songOrAudioVibe: '8-Bit Chiptune + Miami Synthwave Outrun bassline (130 BPM)',
+  },
+  {
+    id: 'rel_gam_18',
+    title: 'Blood Moon Slasher Arena 18+ (Uncensored Arcade)',
+    category: 'game',
+    genre: 'Mature 18+ Survival Horror Arcade',
+    region: 'Global Indie / Unrated',
+    releaseWindow: 'New Uncensored Arcade Drop',
+    platform: 'Browser HTML5 / Controller / Mobile Touch',
+    isExplicit18: true,
+    summary: 'Fast zero-lag top-down 18+ crimson survival arena with relentless monster swarms, blade dashes, and gore pixel FX.',
+    highlights: ['Ultra-lightweight 60fps on any phone', 'Joystick + Touch + Gamepad ready', 'Uncensored dark horror pixel splatter'],
+    creativePrompt: 'Fast low-graphic 18+ dark horror slasher survival arcade game under blood moon with monster waves and blade dash',
+    songOrAudioVibe: 'Dark industrial synth metal pulse (142 BPM)',
+  },
+  {
+    id: 'rel_mus_1',
+    title: 'Arijit × Punjabi Afro-Trap & Viral Reels Chartbusters',
+    category: 'music',
+    genre: 'Bollywood Soul / Punjabi Drill / Global Pop',
+    region: 'India & Global Charts',
+    releaseWindow: 'This Week Trending Audio & Lyrics',
+    platform: 'Spotify / YouTube Music / Reels',
+    summary: 'Hook-driven Hindi-Punjabi fusion anthems, soulful midnight ballads, and AI-expandable verse/chorus lyrics.',
+    highlights: ['Expandable Verse + Chorus + Rap Bridge', '808 bass + acoustic guitar fusion', 'Ready for Song Studio vocal & stem mix'],
+    creativePrompt: 'Soulful Hindi-Punjabi midnight highway anthem with warm acoustic guitar, heavy 808 drop, and catchy hook lyrics',
+    songOrAudioVibe: '124 BPM Desi Afro-Trap with melodic vocal chorus',
+  },
+  {
+    id: 'rel_3dd_1',
+    title: 'WebGL Low-Poly Avatar Pack & Interactive AI Pitch Decks',
+    category: '3d_docs',
+    genre: '3D Rigged Assets + Expandable Docs/Slides',
+    region: 'Global Creator Suite',
+    releaseWindow: 'Latest Studio Engine Pack',
+    platform: 'iCALLOG 3D Engine & Office Suite',
+    summary: 'Lightweight mobile-friendly 3D rigged characters paired with auto-expanding Film Proposals, Game GDDs, and Slide Decks.',
+    highlights: ['Zero-lag low-poly 3D skeletal rigs', '1-click expandable Docs, PPT & Sheets', 'Direct GLTF/HTML/DOC export'],
+    creativePrompt: 'Lightweight low-poly cyberpunk mech character rig with glowing cyan visor + complete Game Design Document & pitch slides',
+    songOrAudioVibe: 'Clean ambient futuristic UI soundscape (96 BPM)',
+  },
+];
+
+export async function fetchLiveLatestReleases(params: {
+  category?: string;
+  region?: string;
+  query?: string;
+  includeExplicit?: boolean;
+}): Promise<{
+  items: ReleaseRadarItem[];
+  liveSummary: string;
+  sources: Array<{ title: string; url: string }>;
+  isLiveGrounded: boolean;
+}> {
+  const { category = 'all', region = 'all', query = '', includeExplicit = true } = params;
+  const client = getGeminiClient();
+
+  let filteredCurated = CURATED_LATEST_RELEASES.filter((item) => {
+    if (!includeExplicit && item.isExplicit18) return false;
+    if (category !== 'all' && item.category !== category) return false;
+    if (region !== 'all' && !item.region.toLowerCase().includes(region.toLowerCase())) return false;
+    if (query.trim()) {
+      const q = query.toLowerCase();
+      return (
+        item.title.toLowerCase().includes(q) ||
+        item.genre.toLowerCase().includes(q) ||
+        item.summary.toLowerCase().includes(q)
+      );
+    }
+    return true;
+  });
+
+  if (filteredCurated.length === 0) {
+    filteredCurated = CURATED_LATEST_RELEASES.filter((item) => includeExplicit || !item.isExplicit18);
+  }
+
+  if (client) {
+    const modelsToTry = ['gemini-3.8-flash', 'gemini-flash-latest'];
+    for (const modelName of modelsToTry) {
+      try {
+        const searchTopic = query.trim()
+          ? query.trim()
+          : category === 'all'
+          ? 'latest new movies, web series, anime, cartoons, animation, video games, and hit songs released recently in 2026'
+          : `latest new ${category} releases trending right now in 2026 (${region === 'all' ? 'Global and India' : region})`;
+
+        const response = await client.models.generateContent({
+          model: modelName,
+          contents: `Search the web and give a concise, exciting bulleted radar of the latest real releases and trending titles for: ${searchTopic}.
+For each title include: Title, Category (Movie / Series / Anime / Cartoon / Animation / Game / Song), Platform/Where to watch or play, and a 1-line vibe description.`,
+          config: {
+            tools: [{ googleSearch: {} }],
+          },
+        });
+
+        const liveSummary = (response.text || '').trim();
+        const chunks = (response.candidates?.[0]?.groundingMetadata?.groundingChunks || []) as Array<{
+          web?: { uri?: string; title?: string };
+        }>;
+        const sources = chunks
+          .filter((c) => c.web?.uri)
+          .map((c) => ({
+            title: c.web?.title || 'Web Source',
+            url: c.web?.uri || '',
+          }))
+          .slice(0, 6);
+
+        if (liveSummary) {
+          return {
+            items: filteredCurated,
+            liveSummary,
+            sources,
+            isLiveGrounded: true,
+          };
+        }
+      } catch (err) {
+        console.warn(`Live Google Search Grounding fallback (${modelName}):`, err);
+      }
+    }
+  }
+
+  return {
+    items: filteredCurated,
+    liveSummary:
+      'Showing curated 2026 Entertainment, Gaming, Anime, Cartoon, Music & 3D Release Radar. Click any release card below to expand details or instantly build an inspired Game, Image, Video, Song, 3D Model, or Document!',
+    sources: [],
+    isLiveGrounded: false,
+  };
+}
+
+export interface DynamicTutorialStep {
+  stepNumber: number;
+  heading: string;
+  instruction: string;
+  visualCue: string;
+}
+
+export interface DynamicFeatureShowcaseResult {
+  id: string;
+  featureId: string;
+  targetTab: string;
+  category: 'creative_ai' | '3d_modeling' | 'video_editing' | 'prompt_engineering';
+  tutorialTitle: string;
+  badgeLabel: string;
+  summary: string;
+  narrationScript: string;
+  samplePrompt: string;
+  steps: DynamicTutorialStep[];
+  showcaseImageUrl: string;
+  showcaseImagePrompt: string;
+  videoPreviewUrl: string;
+  audioNarrationUrl?: string;
+  createdAt: string;
+}
+
+const FEATURE_VIDEO_STREAMS: Record<string, string> = {
+  game_studio: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerJoyrides.mp4',
+  film_studio: 'https://media.w3.org/2010/05/sintel/trailer.mp4',
+  song_studio: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4',
+  media_mixer: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerFun.mp4',
+  '3d_engine': 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerEscapes.mp4',
+  office_suite: 'https://interactive-examples.mdn.mozilla.net/media/cc0-videos/friday.mp4',
+  image_studio: 'https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4',
+};
+
+export async function generateDynamicFeatureTutorialShowcase(params: {
+  featureId?: string;
+  category?: 'creative_ai' | '3d_modeling' | 'video_editing' | 'prompt_engineering';
+  customTopic?: string;
+  style?: string;
+}): Promise<DynamicFeatureShowcaseResult> {
+  const featureId = params.featureId || 'game_studio';
+  const topicText = (params.customTopic || '').trim() || `Core workflow and creative power of ${featureId.replace(/_/g, ' ')}`;
+  const visualStyle = params.style || 'Editorial Studio Photography & Crisp Digital Render';
+  const client = getGeminiClient();
+
+  let defaultCat: 'creative_ai' | '3d_modeling' | 'video_editing' | 'prompt_engineering' =
+    params.category ||
+    (['3d_engine', 'holo_sculpt_3d', 'metaverse_world'].includes(featureId)
+      ? '3d_modeling'
+      : ['film_studio', 'media_mixer', 'video_audio', 'auto_dubbing', 'manga_storyboard'].includes(featureId)
+      ? 'video_editing'
+      : featureId === 'quantum_director'
+      ? 'prompt_engineering'
+      : 'creative_ai');
+
+  let tutorialTitle = `Mastering ${topicText}`;
+  let targetTab = featureId;
+  let badgeLabel = 'AI Tutorial & Showcase';
+  let summary = `Step-by-step interactive walkthrough showing how to prompt, customize genre & description, and refine outputs in ${featureId.replace(/_/g, ' ')}.`;
+  let narrationScript = `ICALL-OG studio me aap prompt, genre aur description box ki madad se kuch hi seconds me ${topicText} tayyar kar sakte hain, aur pasand na aane par turant expand karke badal sakte hain.`;
+  let samplePrompt = `${topicText} with high-contrast lighting, rich detail, and smooth execution`;
+  let showcaseImagePrompt = `Modern creative studio showcase demonstrating ${topicText}, crisp screen interface and studio lighting, ${visualStyle}`;
+  let steps: DynamicTutorialStep[] = [
+    {
+      stepNumber: 1,
+      heading: 'Enter Concept & Choose Genre',
+      instruction: 'Type your core idea and pick your exact genre (Arcade, Cinema, Anime, Song, 3D, Docs, or 18+ Noir).',
+      visualCue: 'Prompt + Genre Picker',
+    },
+    {
+      stepNumber: 2,
+      heading: 'Detail in the Description Box',
+      instruction: 'Use 1-click AI Auto-Fill or write specific scene, rhythm, or gameplay rules in the Description Box.',
+      visualCue: 'Structured Description Box',
+    },
+    {
+      stepNumber: 3,
+      heading: 'Instant Expand, Export & Vault Sync',
+      instruction: 'Refine anything instantly with Expand Fix, then download or save directly to Projects Hub & Cloud Vault.',
+      visualCue: 'Live Output & Export',
+    },
+  ];
+
+  if (client) {
+    try {
+      const response = await client.models.generateContent({
+        model: 'gemini-3.8-flash',
+        contents: `Create a concise, practical AI video tutorial storyboard and visual image showcase specification for our creative platform ICALL-OG.
+Selected Studio ID: "${featureId}"
+User Topic / Feature Focus: "${topicText}"
+Visual Style Preference: "${visualStyle}"
+
+Platform context: ICALL-OG offers 32+ integrated creative studios including Zero-Lag 60FPS Arcade Game Maker (with Touch, D-Pad, Gamepad & WebM Clip Recorder), Film/Series/Anime/Cartoon Screenplay & Storyboard Suite, A-Z Song & Lyrics Studio, Image+Video Media Mixture Studio, 3D WebGL 17-Bone Rigging & Metaverse, Expandable Office Docs/PPT/Excel, Brand Identity Cards/Fonts, and Latest Releases Radar. Every feature includes a Genre + Theme + Description Box and Instant Refine.`,
+        config: {
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              tutorialTitle: { type: Type.STRING },
+              targetTab: {
+                type: Type.STRING,
+                description:
+                  'One of: game_studio, film_studio, manga_storyboard, song_studio, media_mixer, 3d_engine, holo_sculpt_3d, metaverse_world, quantum_director, office_suite, design_studio, image_studio, video_audio, auto_dubbing, pro_camera, latest_releases',
+              },
+              category: {
+                type: Type.STRING,
+                description: 'One of: creative_ai, 3d_modeling, video_editing, prompt_engineering',
+              },
+              badgeLabel: { type: Type.STRING },
+              summary: { type: Type.STRING },
+              narrationScript: {
+                type: Type.STRING,
+                description: 'Natural 2-sentence Hinglish + English narration script for voiceover.',
+              },
+              samplePrompt: {
+                type: Type.STRING,
+                description: 'Ready-to-use detailed creative prompt the user can launch directly in the target studio.',
+              },
+              showcaseImagePrompt: {
+                type: Type.STRING,
+                description: 'Detailed visual scene prompt showcasing this creative feature in action.',
+              },
+              steps: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    stepNumber: { type: Type.INTEGER },
+                    heading: { type: Type.STRING },
+                    instruction: { type: Type.STRING },
+                    visualCue: { type: Type.STRING },
+                  },
+                  required: ['stepNumber', 'heading', 'instruction', 'visualCue'],
+                },
+              },
+            },
+            required: [
+              'tutorialTitle',
+              'targetTab',
+              'category',
+              'badgeLabel',
+              'summary',
+              'narrationScript',
+              'samplePrompt',
+              'showcaseImagePrompt',
+              'steps',
+            ],
+          },
+        },
+      });
+
+      const parsed = JSON.parse(response.text || '{}');
+      if (parsed.tutorialTitle) tutorialTitle = parsed.tutorialTitle;
+      if (parsed.targetTab) targetTab = parsed.targetTab;
+      if (
+        !params.category &&
+        ['creative_ai', '3d_modeling', 'video_editing', 'prompt_engineering'].includes(parsed.category)
+      ) {
+        defaultCat = parsed.category;
+      }
+      if (parsed.badgeLabel) badgeLabel = parsed.badgeLabel;
+      if (parsed.summary) summary = parsed.summary;
+      if (parsed.narrationScript) narrationScript = parsed.narrationScript;
+      if (parsed.samplePrompt) samplePrompt = parsed.samplePrompt;
+      if (parsed.showcaseImagePrompt) showcaseImagePrompt = parsed.showcaseImagePrompt;
+      if (Array.isArray(parsed.steps) && parsed.steps.length > 0) {
+        steps = parsed.steps.slice(0, 4);
+      }
+    } catch (err) {
+      console.warn('generateDynamicFeatureTutorialShowcase structured JSON fallback:', err);
+    }
+  }
+
+  // Generate dynamic AI Showcase Image & AI Narration Voiceover in parallel
+  const [imgRes, speechRes] = await Promise.all([
+    generateAiImage({
+      prompt: showcaseImagePrompt,
+      style: visualStyle,
+      resolution: '4K',
+      aspectRatio: '16:9',
+    }).catch(() => ({
+      imageUrl: '',
+      prompt: showcaseImagePrompt,
+      source: 'fallback',
+    })),
+    generateAiSpeech({
+      text: narrationScript,
+      voicePreset: 'Zephyr (Studio)',
+    }).catch(() => ({
+      audioUrl: '',
+      modelUsed: 'fallback',
+    })),
+  ]);
+
+  const videoPreviewUrl =
+    FEATURE_VIDEO_STREAMS[targetTab] ||
+    FEATURE_VIDEO_STREAMS[featureId] ||
+    'https://media.w3.org/2010/05/sintel/trailer.mp4';
+
+  return {
+    id: `dyn_showcase_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
+    featureId,
+    targetTab,
+    category: defaultCat,
+    tutorialTitle,
+    badgeLabel,
+    summary,
+    narrationScript,
+    samplePrompt,
+    steps,
+    showcaseImageUrl: imgRes.imageUrl,
+    showcaseImagePrompt,
+    videoPreviewUrl,
+    audioNarrationUrl: speechRes.audioUrl || undefined,
+    createdAt: new Date().toISOString(),
+  };
+}
+
+
 
 
