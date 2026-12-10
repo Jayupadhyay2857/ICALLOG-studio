@@ -292,6 +292,8 @@ export const UniversalStudioPromptBar: React.FC<UniversalStudioPromptBarProps> =
       <div className="flex flex-col lg:flex-row items-stretch lg:items-center gap-2.5">
         {isLandingTab && (
           <select
+            id="universal-target-studio"
+            name="targetStudio"
             aria-label="Target Feature Studio"
             value={targetWhenHome}
             onChange={(e) => setTargetWhenHome(e.target.value as ActiveTab)}
@@ -309,7 +311,10 @@ export const UniversalStudioPromptBar: React.FC<UniversalStudioPromptBarProps> =
         )}
 
         <input
+          id="universal-studio-prompt"
+          name="studioPrompt"
           type="text"
+          aria-label="Universal Studio Prompt"
           value={promptText}
           onChange={(e) => setPromptText(e.target.value)}
           onKeyDown={(e) => {
@@ -386,6 +391,8 @@ export const UniversalStudioPromptBar: React.FC<UniversalStudioPromptBarProps> =
         <div className="pt-3 border-t border-slate-800 space-y-2.5">
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
             <select
+              id="universal-genre-select"
+              name="genreSelect"
               aria-label="Select Genre (All Genres + 18+)"
               value={selectedGenre}
               onChange={(e) => setSelectedGenre(e.target.value)}
@@ -399,6 +406,8 @@ export const UniversalStudioPromptBar: React.FC<UniversalStudioPromptBarProps> =
             </select>
 
             <select
+              id="universal-mood-select"
+              name="moodSelect"
               aria-label="Select Creative Theme Mood"
               value={selectedMood}
               onChange={(e) => setSelectedMood(e.target.value)}
@@ -431,6 +440,9 @@ export const UniversalStudioPromptBar: React.FC<UniversalStudioPromptBarProps> =
 
           <div className="flex flex-col sm:flex-row items-stretch sm:items-end gap-2">
             <textarea
+              id="universal-description-box"
+              name="descriptionBox"
+              aria-label="Universal Studio Description Box"
               rows={3}
               value={descriptionText}
               onChange={(e) => setDescriptionText(e.target.value)}
@@ -466,7 +478,10 @@ export const UniversalStudioPromptBar: React.FC<UniversalStudioPromptBarProps> =
 
           <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
             <input
+              id="universal-fix-input"
+              name="fixInput"
               type="text"
+              aria-label="Instant Fix Instruction"
               value={fixText}
               onChange={(e) => setFixText(e.target.value)}
               onKeyDown={(e) => {

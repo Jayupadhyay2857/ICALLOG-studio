@@ -1561,6 +1561,8 @@ Thank you for building with AI Studio!
                   <div className="pt-2 border-t border-slate-800 flex items-center justify-between gap-2">
                     <span className="text-xs text-slate-300">Custom Base Canvas Tint</span>
                     <input
+                      id="navbar-light-bg-color"
+                      name="lightBgColor"
                       type="color"
                       aria-label="Pick Custom Light Theme Color"
                       value={lightBgColor}
@@ -1715,7 +1717,10 @@ Thank you for building with AI Studio!
               <div className="flex items-center gap-2 px-3 py-2 rounded-xl bg-slate-900 border border-slate-800 text-xs">
                 <Search className="w-4 h-4 text-cyan-400 shrink-0" />
                 <input
+                  id="navbar-mobile-search"
+                  name="mobileSearch"
                   type="text"
+                  aria-label="Search all tools and projects"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(sanitizeInput(e.target.value))}
                   placeholder="Search all tools and projects..."
@@ -1898,8 +1903,11 @@ Thank you for building with AI Studio!
             <div className="p-3.5 sm:p-4 border-b border-slate-800 flex items-center gap-3 bg-slate-900/60">
               <Search className="w-5 h-5 text-cyan-400 shrink-0" />
               <input
+                id="navbar-modal-search"
+                name="modalSearch"
                 ref={modalInputRef}
                 type="text"
+                aria-label="Search active projects, AI tools, and documentation"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(sanitizeInput(e.target.value))}
                 placeholder="Search active projects, AI tools, documentation, guides... (Ctrl+K)"

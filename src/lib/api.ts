@@ -124,28 +124,47 @@ export async function updateUserProfile(updates: Partial<UserProfile>): Promise<
 
 export function initSSEConnection(onEvent: (event: SSEEvent) => void): () => void {
   let eventSource: EventSource | null = null;
-  try {
-    eventSource = new EventSource('/api/sync/stream');
+  let disposed = false;
 
-    eventSource.onmessage = (e) => {
-      try {
-        const parsed: SSEEvent = JSON.parse(e.data);
-        onEvent(parsed);
-      } catch {
-        // ignore
+  const connectIfBackendAvailable = async () => {
+    try {
+      const healthRes = await fetch('/api/health', { cache: 'no-store' });
+      const contentType = healthRes.headers.get('content-type') || '';
+      if (!healthRes.ok || !contentType.includes('application/json')) {
+        // Static SPA host (e.g. Netlify/Vercel) returns text/html fallback; skip SSE cleanly.
+        return;
       }
-    };
+      const data = await safeParseJsonResponse(healthRes);
+      if (disposed || data?.isHtmlFallback || data?.status !== 'online') {
+        return;
+      }
 
-    eventSource.onerror = () => {
-      // browser auto-reconnects or stays silent
-    };
-  } catch {
-    // ignore SSE in purely static environments
-  }
+      eventSource = new EventSource('/api/sync/stream');
+
+      eventSource.onmessage = (e) => {
+        try {
+          const parsed: SSEEvent = JSON.parse(e.data);
+          onEvent(parsed);
+        } catch {
+          // ignore malformed SSE frame
+        }
+      };
+
+      eventSource.onerror = () => {
+        // browser auto-reconnects or stays silent
+      };
+    } catch {
+      // ignore SSE in purely static or offline environments
+    }
+  };
+
+  void connectIfBackendAvailable();
 
   return () => {
+    disposed = true;
     if (eventSource) {
       eventSource.close();
+      eventSource = null;
     }
   };
 }

@@ -1680,6 +1680,8 @@ export const WelcomeBlog: React.FC<WelcomeBlogProps> = ({
               <div className="relative flex-1 sm:flex-initial sm:w-56">
                 <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
+                  id="welcome-tutorial-search"
+                  name="tutorialSearch"
                   type="search"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
@@ -1692,6 +1694,8 @@ export const WelcomeBlog: React.FC<WelcomeBlogProps> = ({
               <div className="relative flex items-center">
                 <ArrowUpDown className="w-3.5 h-3.5 text-cyan-400 absolute left-3 pointer-events-none" />
                 <select
+                  id="welcome-tutorial-sort"
+                  name="tutorialSort"
                   value={sortBy}
                   onChange={(e) => setSortBy(e.target.value as TutorialSortOption)}
                   aria-label="Sort tutorials and showcases"
@@ -1785,6 +1789,8 @@ export const WelcomeBlog: React.FC<WelcomeBlogProps> = ({
           className="p-4 rounded-2xl bg-slate-900/90 border border-slate-800 flex flex-col lg:flex-row items-stretch lg:items-center gap-3"
         >
           <select
+            id="welcome-custom-tutorial-feature"
+            name="customTutorialFeature"
             value={selectedGenFeature}
             onChange={(e) => setSelectedGenFeature(e.target.value as ActiveTab)}
             aria-label="Select Core Creative Feature"
@@ -1798,7 +1804,10 @@ export const WelcomeBlog: React.FC<WelcomeBlogProps> = ({
           </select>
 
           <input
+            id="welcome-custom-tutorial-topic"
+            name="customTutorialTopic"
             type="text"
+            aria-label="Custom tutorial or showcase topic"
             value={customTutorialTopic}
             onChange={(e) => setCustomTutorialTopic(e.target.value)}
             placeholder="Custom tutorial ya showcase topic likhein (e.g., 'Low-poly 3D mech rigging', 'Cinematic match-cut video edit', 'Master prompt chain')..."
@@ -1869,6 +1878,8 @@ export const WelcomeBlog: React.FC<WelcomeBlogProps> = ({
             {/* Scrubber & Controls */}
             <div className="p-4 bg-slate-950 border-t border-slate-800 space-y-3">
               <input
+                id="welcome-tutorial-scrubber"
+                name="tutorialScrubber"
                 type="range"
                 min={0}
                 max={durationSec}
