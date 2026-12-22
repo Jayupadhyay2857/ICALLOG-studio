@@ -413,9 +413,32 @@ export async function triggerImageGen(payload: { prompt: string; style: string; 
     height = 768;
   }
 
-  const seed = Math.floor(Math.random() * 9999999);
-  const cleanPrompt = encodeURIComponent(styledPrompt.slice(0, 300));
-  const generatedAiUrl = `https://image.pollinations.ai/prompt/${cleanPrompt}?width=${width}&height=${height}&seed=${seed}&nologo=true&model=flux`;
+  const safeTitle = (payload.prompt || 'ICALL-OG Studio Creation')
+    .slice(0, 68)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+  const safeStyle = (payload.style || 'Studio Visual')
+    .slice(0, 36)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">
+  <defs>
+    <linearGradient id="g" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0f172a"/>
+      <stop offset="55%" stop-color="#1e1b4b"/>
+      <stop offset="100%" stop-color="#083344"/>
+    </linearGradient>
+  </defs>
+  <rect width="${width}" height="${height}" fill="url(#g)"/>
+  <rect x="36" y="36" width="${width - 72}" height="${height - 72}" rx="24" fill="none" stroke="rgba(148,163,184,0.28)" stroke-width="2"/>
+  <text x="68" y="${Math.round(height * 0.45)}" fill="#22d3ee" font-family="system-ui, sans-serif" font-size="20" font-weight="700" letter-spacing="2">ICALL-OG • ${safeStyle.toUpperCase()}</text>
+  <text x="68" y="${Math.round(height * 0.54)}" fill="#f8fafc" font-family="system-ui, sans-serif" font-size="32" font-weight="800">${safeTitle}</text>
+  <text x="68" y="${Math.round(height * 0.62)}" fill="#cbd5e1" font-family="system-ui, sans-serif" font-size="18">Instant local preview — retry when remote image service is ready</text>
+</svg>`;
+  const generatedAiUrl = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
 
   return {
     success: true,

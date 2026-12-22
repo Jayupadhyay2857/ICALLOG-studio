@@ -1195,11 +1195,86 @@ export async function generateAiImage(params: {
   const cleanPrompt = encodeURIComponent(styledPrompt.slice(0, 420));
   const neuralUrl = `https://image.pollinations.ai/prompt/${cleanPrompt}?width=${width}&height=${height}&seed=${randomSeed}&nologo=true&model=flux`;
 
+  // Fetch server-side so intermittent 503 responses never leak as red console errors in the browser
+  if (Date.now() >= pollinationsCooldownUntil) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 9000);
+    try {
+      const imgResp = await fetch(neuralUrl, {
+        signal: controller.signal,
+        headers: { Accept: 'image/*' },
+      });
+      const contentType = imgResp.headers.get('content-type') || '';
+      if (imgResp.ok && contentType.startsWith('image/')) {
+        const arrBuf = await imgResp.arrayBuffer();
+        if (arrBuf.byteLength > 256) {
+          const base64 = Buffer.from(arrBuf).toString('base64');
+          return {
+            imageUrl: `data:${contentType.split(';')[0]};base64,${base64}`,
+            prompt,
+            source: 'flux-neural-diffusion',
+          };
+        }
+      } else if (imgResp.status === 503 || imgResp.status === 429 || imgResp.status >= 500) {
+        pollinationsCooldownUntil = Date.now() + 2 * 60 * 1000;
+        console.warn(`Pollinations image endpoint returned ${imgResp.status}; pausing external fetches for 2m.`);
+      }
+    } catch (err) {
+      pollinationsCooldownUntil = Date.now() + 60 * 1000;
+      console.warn(`Pollinations image fetch fallback: ${getShortErrorReason(err)}`);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   return {
-    imageUrl: neuralUrl,
+    imageUrl: buildLocalStudioPosterSvg(prompt, effectiveStyle, width, height),
     prompt,
-    source: 'flux-neural-diffusion',
+    source: 'local-fallback',
   };
+}
+
+let pollinationsCooldownUntil = 0;
+
+function escapeXml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
+function buildLocalStudioPosterSvg(prompt: string, style: string, width: number, height: number): string {
+  const safeW = Math.min(1280, Math.max(512, width));
+  const safeH = Math.min(1280, Math.max(512, height));
+  const cleanTitle = escapeXml((prompt || 'ICALL-OG Studio Creation').slice(0, 72));
+  const cleanStyle = escapeXml((style || 'Studio Visual').slice(0, 40));
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${safeW}" height="${safeH}" viewBox="0 0 ${safeW} ${safeH}">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0f172a"/>
+      <stop offset="50%" stop-color="#1e1b4b"/>
+      <stop offset="100%" stop-color="#083344"/>
+    </linearGradient>
+    <radialGradient id="glow1" cx="25%" cy="25%" r="55%">
+      <stop offset="0%" stop-color="#6366f1" stop-opacity="0.45"/>
+      <stop offset="100%" stop-color="#6366f1" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glow2" cx="80%" cy="75%" r="50%">
+      <stop offset="0%" stop-color="#06b6d4" stop-opacity="0.38"/>
+      <stop offset="100%" stop-color="#06b6d4" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="${safeW}" height="${safeH}" fill="url(#bg)"/>
+  <rect width="${safeW}" height="${safeH}" fill="url(#glow1)"/>
+  <rect width="${safeW}" height="${safeH}" fill="url(#glow2)"/>
+  <rect x="44" y="44" width="${safeW - 88}" height="${safeH - 88}" rx="28" fill="none" stroke="rgba(148,163,184,0.22)" stroke-width="2"/>
+  <text x="80" y="${Math.round(safeH * 0.44)}" fill="#22d3ee" font-family="system-ui, -apple-system, sans-serif" font-size="22" font-weight="700" letter-spacing="2">ICALL-OG • ${cleanStyle.toUpperCase()}</text>
+  <text x="80" y="${Math.round(safeH * 0.54)}" fill="#f8fafc" font-family="system-ui, -apple-system, sans-serif" font-size="38" font-weight="800">${cleanTitle}</text>
+  <text x="80" y="${Math.round(safeH * 0.62)}" fill="#cbd5e1" font-family="system-ui, -apple-system, sans-serif" font-size="20">Local Studio Preview (External image engine busy — click Regenerate anytime)</text>
+</svg>`;
+  return `data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}`;
 }
 
 export async function generateAiDocument(params: {
@@ -2514,7 +2589,7 @@ Platform context: ICALL-OG offers 32+ integrated creative studios including Zero
     narrationScript,
     samplePrompt,
     steps,
-    showcaseImageUrl: imgRes.imageUrl,
+    showcaseImageUrl: imgRes.source === 'local-fallback' ? '' : imgRes.imageUrl,
     showcaseImagePrompt,
     videoPreviewUrl,
     audioNarrationUrl: speechRes.audioUrl || undefined,
