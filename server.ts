@@ -936,10 +936,10 @@ app.post('/api/ai/generate-video', (req: Request, res: Response) => {
   }
 
   const SAMPLE_CINEMA_MP4S = [
-    'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4',
-    'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerEscapes.mp4',
-    'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerJoyrides.mp4',
-    'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ElephantsDream.mp4',
+    'https://media.w3.org/2010/05/sintel/trailer.mp4',
+    'https://media.w3.org/2010/05/video/movie_300.mp4',
+    'https://media.w3.org/2010/05/bunny/trailer.mp4',
+    'https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4',
   ];
   const promptHash = String(prompt || cinematicStyle).split('').reduce((acc, ch) => acc + ch.charCodeAt(0), 0);
   const videoUrl = SAMPLE_CINEMA_MP4S[promptHash % SAMPLE_CINEMA_MP4S.length];
@@ -1114,7 +1114,7 @@ app.post('/api/ai/3d-to-video', (req: Request, res: Response) => {
     tokens: tokenCost,
   });
 
-  const videoUrl3D = 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerEscapes.mp4';
+  const videoUrl3D = 'https://media.w3.org/2010/05/video/movie_300.mp4';
   const asset = saveAssetToCloud({
     userId,
     assetType: 'video_8k',
@@ -1171,7 +1171,7 @@ app.post('/api/ai/image-to-video', (req: Request, res: Response) => {
     return res.status(402).json({ error: `Insufficient tokens. Image to Video requires ${tokenCost} tokens.` });
   }
 
-  const img2VidMp4 = 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerJoyrides.mp4';
+  const img2VidMp4 = 'https://media.w3.org/2010/05/bunny/trailer.mp4';
   const job = taskQueue.enqueueJob(userId, 'image_to_video', {
     imageUrl,
     prompt,

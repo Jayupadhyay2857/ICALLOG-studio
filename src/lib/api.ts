@@ -637,7 +637,7 @@ export async function trigger3DToVideo(payload: {
     if (res.ok && !data.isHtmlFallback) {
       return {
         ...data,
-        videoUrl: data.videoUrl || 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerEscapes.mp4',
+        videoUrl: data.videoUrl || 'https://media.w3.org/2010/05/video/movie_300.mp4',
       };
     }
   } catch {}
@@ -645,7 +645,7 @@ export async function trigger3DToVideo(payload: {
   return {
     success: true,
     message: '3D Mesh camera trajectory rendered to cinematic MP4 video.',
-    videoUrl: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerEscapes.mp4',
+    videoUrl: 'https://media.w3.org/2010/05/video/movie_300.mp4',
   };
 }
 
@@ -671,7 +671,7 @@ export async function triggerImageToVideo(payload: {
     if (res.ok && !data.isHtmlFallback) {
       return {
         ...data,
-        videoUrl: data.videoUrl || 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerJoyrides.mp4',
+        videoUrl: data.videoUrl || 'https://media.w3.org/2010/05/bunny/trailer.mp4',
       };
     }
   } catch {}
@@ -679,7 +679,7 @@ export async function triggerImageToVideo(payload: {
   return {
     success: true,
     message: 'Still image motion keyframes animated into video.',
-    videoUrl: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerJoyrides.mp4',
+    videoUrl: 'https://media.w3.org/2010/05/bunny/trailer.mp4',
   };
 }
 

@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { getSampleAudioDataUrl } from '../lib/sampleAudioDataUrl.ts';
 import {
   FolderKanban,
   Search,
@@ -77,7 +78,7 @@ const DEFAULT_ASSETS: MediaAssetItem[] = [
     title: 'Neon Horizon Synthwave Audio Stem .WAV',
     type: 'audio',
     category: 'Audio & Music',
-    url: 'https://actions.google.com/sounds/v1/ambiences/rain_heavy.ogg',
+    url: getSampleAudioDataUrl('rain'),
     fileSize: '12.8 MB',
     duration: '3:45 min',
     resolution: '16-bit 44.1kHz PCM',
@@ -107,8 +108,8 @@ const DEFAULT_ASSETS: MediaAssetItem[] = [
     title: 'Matrix Cinematic Action Trailer (4K MP4)',
     type: 'video',
     category: 'Videos',
-    url: 'https://assets.mixkit.co/videos/preview/mixkit-digital-animation-of-screens-with-code-31910-large.mp4',
-    thumbnailUrl: 'https://images.unsplash.com/photo-1536240478700-b869070f9279?auto=format&fit=crop&w=400&q=80',
+    url: 'https://media.w3.org/2010/05/sintel/trailer.mp4',
+    thumbnailUrl: 'https://images.unsplash.com/photo-1534447677768-be436bb09401?auto=format&fit=crop&w=400&q=80',
     fileSize: '45.1 MB',
     resolution: '3840 × 2160 (4K 60FPS)',
     duration: '0:30 min',

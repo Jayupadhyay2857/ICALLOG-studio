@@ -122,16 +122,16 @@ export const VideoAudioSuite: React.FC<VideoAudioSuiteProps> = ({
   const [videoBgmVolume, setVideoBgmVolume] = useState<number>(85);
   const [isVideoEncoding, setIsVideoEncoding] = useState(false);
   const [generatedVideoUrl, setGeneratedVideoUrl] = useState<string>(
-    'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4'
+    'https://media.w3.org/2010/05/sintel/trailer.mp4'
   );
   const [blendVideo1Url, setBlendVideo1Url] = useState<string>(
-    'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerEscapes.mp4'
+    'https://media.w3.org/2010/05/video/movie_300.mp4'
   );
   const [blendVideo2Url, setBlendVideo2Url] = useState<string>(
-    'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerJoyrides.mp4'
+    'https://media.w3.org/2010/05/bunny/trailer.mp4'
   );
   const [blendedVideoUrl, setBlendedVideoUrl] = useState<string>(
-    'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4'
+    'https://media.w3.org/2010/05/sintel/trailer.mp4'
   );
 
   // Real-time AI Subject Scanner for Video: Automatically determines Place, Male, Female, Creature, World, Couple, Vehicle, or Group

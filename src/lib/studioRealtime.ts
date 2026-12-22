@@ -71,6 +71,9 @@ class StudioRealtimeService {
     this.callbacks = { ...this.callbacks, ...callbacks };
   }
 
+  private backendChecked = false;
+  private backendAvailable = false;
+
   public connect() {
     if (typeof window === 'undefined') return;
 
@@ -78,6 +81,35 @@ class StudioRealtimeService {
       return;
     }
 
+    if (!this.backendChecked) {
+      this.backendChecked = true;
+      fetch('/api/health', { cache: 'no-store' })
+        .then(async (res) => {
+          const ct = res.headers.get('content-type') || '';
+          if (!res.ok || !ct.includes('application/json')) {
+            this.backendAvailable = false;
+            return;
+          }
+          const data = await res.json().catch(() => null);
+          this.backendAvailable = data?.status === 'online';
+          if (this.backendAvailable) {
+            this.openSocket();
+          }
+        })
+        .catch(() => {
+          this.backendAvailable = false;
+        });
+      return;
+    }
+
+    if (!this.backendAvailable) {
+      return;
+    }
+
+    this.openSocket();
+  }
+
+  private openSocket() {
     try {
       const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
       const host = window.location.host;
@@ -118,17 +150,16 @@ class StudioRealtimeService {
         this.scheduleReconnect();
       };
 
-      this.socket.onerror = (err) => {
-        console.warn('[StudioRealtime] WebSocket error:', err);
+      this.socket.onerror = () => {
         this.isConnected = false;
       };
-    } catch (err) {
-      console.warn('[StudioRealtime] Failed to initialize WebSocket:', err);
+    } catch {
       this.scheduleReconnect();
     }
   }
 
   private scheduleReconnect() {
+    if (!this.backendAvailable) return;
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
     this.reconnectTimer = setTimeout(() => {
       this.connect();

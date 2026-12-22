@@ -1,4 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
+import { getSampleAudioDataUrl } from '../lib/sampleAudioDataUrl.ts';
 import {
   Music,
   Disc,
@@ -167,7 +168,7 @@ export const SongMusicStudio: React.FC<SongMusicStudioProps> = ({
   const [tempoBpm, setTempoBpm] = useState<number>(128);
   const [isComposingSong, setIsComposingSong] = useState<boolean>(false);
   const [composedSongUrl, setComposedSongUrl] = useState<string>(
-    'https://actions.google.com/sounds/v1/ambiences/outdoor_synth_pad.ogg'
+    () => getSampleAudioDataUrl('pad')
   );
   const [isPlayingComposed, setIsPlayingComposed] = useState<boolean>(false);
 
@@ -177,7 +178,7 @@ export const SongMusicStudio: React.FC<SongMusicStudioProps> = ({
       id: 'slot_1',
       slotNumber: 1,
       title: 'Lead Vocals (Studio Acapella)',
-      url: 'https://actions.google.com/sounds/v1/human_voices/female_vocal_tune.ogg',
+      url: getSampleAudioDataUrl('vocal'),
       volume: 90,
       pitchShift: 0,
       isMuted: false,
@@ -187,7 +188,7 @@ export const SongMusicStudio: React.FC<SongMusicStudioProps> = ({
       id: 'slot_2',
       slotNumber: 2,
       title: 'Bollywood & EDM Hybrid Track BGM',
-      url: 'https://actions.google.com/sounds/v1/science_fiction/synth_pulse.ogg',
+      url: getSampleAudioDataUrl('pulse'),
       volume: 80,
       pitchShift: 0,
       isMuted: false,
@@ -197,7 +198,7 @@ export const SongMusicStudio: React.FC<SongMusicStudioProps> = ({
   const [isMixingAudio, setIsMixingAudio] = useState<boolean>(false);
 
   // Audio Stem Separator State
-  const [stemInputUrl, setStemInputUrl] = useState<string>('https://actions.google.com/sounds/v1/ambiences/outdoor_synth_pad.ogg');
+  const [stemInputUrl, setStemInputUrl] = useState<string>(() => getSampleAudioDataUrl('pad'));
   const [isSeparatingStems, setIsSeparatingStems] = useState<boolean>(false);
   const [extractedStems, setExtractedStems] = useState<{ vocal: boolean; drums: boolean; bass: boolean; synth: boolean } | null>(null);
 

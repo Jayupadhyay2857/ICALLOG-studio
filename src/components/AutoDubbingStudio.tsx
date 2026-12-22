@@ -58,7 +58,7 @@ const SUPPORTED_DUB_LANGUAGES: DubbedLanguage[] = [
 
 export const AutoDubbingStudio: React.FC<AutoDubbingStudioProps> = ({ user, onNotify }) => {
   const [sourceVideoUrl, setSourceVideoUrl] = useState<string>(
-    'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4'
+    'https://media.w3.org/2010/05/sintel/trailer.mp4'
   );
   const [videoTitle, setVideoTitle] = useState('Cinematic Reel Project');
   const [targetLang, setTargetLang] = useState<string>('hi');

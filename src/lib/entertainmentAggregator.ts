@@ -1991,7 +1991,7 @@ export const MASTER_CHARACTER_REPOSITORY: CharacterProfile[] = [
     personality: 'Fearless, fiercely independent, intensely loyal to his mother and love Srivalli, unapologetic rebel.',
     avatarUrl: 'https://images.unsplash.com/photo-1506794778202-cad84cf45f1d?auto=format&fit=crop&w=800&q=80',
     fullBodyArtworkUrl: 'https://images.unsplash.com/photo-1506794778202-cad84cf45f1d?auto=format&fit=crop&w=1200&q=80',
-    backdropUrl: 'https://images.unsplash.com/photo-1511497584788-87676104235f?auto=format&fit=crop&w=1600&q=80',
+    backdropUrl: 'https://images.unsplash.com/photo-1534447677768-be436bb09401?auto=format&fit=crop&w=1600&q=80',
     visualTraits: {
       outfit: 'Rustic lungi or cargo trousers with earthy button-up shirt, gold chains, and signature shoulder tilt posture.',
       hairAndEyes: 'Thick rugged wavy curls, heavy rustic beard, and intense fiery gaze with signature hand under beard gesture.',

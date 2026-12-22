@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { getSampleAudioDataUrl } from '../lib/sampleAudioDataUrl.ts';
 import {
   HardDrive,
   Search,
@@ -90,7 +91,7 @@ export const GlobalAssetVaultStudio: React.FC<GlobalAssetVaultStudioProps> = ({
             title: 'Cyberpunk Neon Highway Racing 60FPS Clip',
             prompt: 'Neon highway turbo drift racing arcade game with nitro pickups and smooth touch controls',
             type: 'video',
-            url: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerJoyrides.mp4',
+            url: 'https://media.w3.org/2010/05/bunny/trailer.mp4',
             fileSizeMb: '14.2 MB',
             createdAt: new Date().toISOString(),
             sourceStudio: 'Game Studio',
@@ -123,7 +124,7 @@ export const GlobalAssetVaultStudio: React.FC<GlobalAssetVaultStudioProps> = ({
             title: 'Midnight Highway Punjabi Anthem Audio Stem',
             prompt: '126 BPM high-energy Hindi-Punjabi midnight highway anthem with acoustic guitar and synth drop',
             type: 'audio',
-            url: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4',
+            url: getSampleAudioDataUrl('pulse'),
             fileSizeMb: '6.4 MB',
             createdAt: new Date(Date.now() - 10800000).toISOString(),
             sourceStudio: 'Song & Lyrics Studio',

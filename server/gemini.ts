@@ -7,7 +7,7 @@ function getGeminiClient(): GoogleGenAI | null {
     aiClient = new GoogleGenAI({
       apiKey: process.env.GEMINI_API_KEY,
       httpOptions: {
-        timeout: 25000,
+        timeout: 30000,
         headers: {
           'User-Agent': 'aistudio-build',
         },
@@ -46,7 +46,7 @@ export async function generateMentorResponse(
   const client = getGeminiClient();
 
   if (client) {
-    const modelsToTry = ['gemini-3.8-flash', 'gemini-flash-latest'];
+    const modelsToTry = ['gemini-helium', 'gemini-flash-latest'];
     for (const modelName of modelsToTry) {
       try {
         const response = await client.models.generateContent({
@@ -324,7 +324,7 @@ export async function enhancePrompt(
   if (client && prompt) {
     try {
       const response = await client.models.generateContent({
-        model: 'gemini-3.8-flash',
+        model: 'gemini-helium',
         contents: `You are the master AI Prompt Architect & Multi-Modal Director of iCALLOG Creative Studio.
 The user provided this raw idea or query (which may be in Hindi, Hinglish, or English): "${prompt}".
 Requested Mode: "${rawType}" (if 'auto', classify the user's intent to the most suitable modality among: image, video, image_to_video, image_to_image, video_to_image, video_to_video, music, document, 3d, voice, film, all).
@@ -563,7 +563,7 @@ Provide:
   if (client) {
     try {
       const response = await client.models.generateContent({
-        model: 'gemini-3.8-flash',
+        model: 'gemini-helium',
         contents: prompt,
       });
       const screenplay = response.text || '';
@@ -683,7 +683,7 @@ Please return a detailed JSON object with this exact structure:
   if (client) {
     try {
       const response = await client.models.generateContent({
-        model: 'gemini-3.8-flash',
+        model: 'gemini-helium',
         contents: prompt,
         config: {
           responseMimeType: 'application/json',
@@ -1310,7 +1310,7 @@ Format with clean Markdown. Be thorough, detailed, and directly applicable.`;
   if (client) {
     try {
       const response = await client.models.generateContent({
-        model: 'gemini-3.8-flash',
+        model: 'gemini-helium',
         contents: prompt,
       });
       const content = response.text || '';
@@ -1421,7 +1421,7 @@ ARRANGEMENT NOTES: [Instrumentation, sub-bass, drum beat, vibe]
   if (client) {
     try {
       const response = await client.models.generateContent({
-        model: 'gemini-3.8-flash',
+        model: 'gemini-helium',
         contents: prompt,
       });
       const lyricsText = response.text || '';
@@ -1631,7 +1631,7 @@ Respond STRICTLY with valid, parseable JSON matching this schema:
   if (client) {
     try {
       const response = await client.models.generateContent({
-        model: 'gemini-3.8-flash',
+        model: 'gemini-helium',
         contents: systemInstructions,
         config: {
           responseMimeType: 'application/json',
@@ -2026,7 +2026,7 @@ export async function refineStudioPromptInstant(payload: RefineStudioPromptPaylo
   const client = getGeminiClient();
 
   if (client) {
-    const modelsToTry = ['gemini-3.8-flash', 'gemini-flash-latest'];
+    const modelsToTry = ['gemini-helium', 'gemini-flash-latest'];
     for (const modelName of modelsToTry) {
       try {
         const response = await client.models.generateContent({
@@ -2283,7 +2283,7 @@ export async function fetchLiveLatestReleases(params: {
   }
 
   if (client) {
-    const modelsToTry = ['gemini-3.8-flash', 'gemini-flash-latest'];
+    const modelsToTry = ['gemini-helium', 'gemini-flash-latest'];
     for (const modelName of modelsToTry) {
       try {
         const searchTopic = query.trim()
@@ -2362,14 +2362,29 @@ export interface DynamicFeatureShowcaseResult {
 }
 
 const FEATURE_VIDEO_STREAMS: Record<string, string> = {
-  game_studio: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerJoyrides.mp4',
+  game_studio: 'https://media.w3.org/2010/05/bunny/trailer.mp4',
   film_studio: 'https://media.w3.org/2010/05/sintel/trailer.mp4',
-  song_studio: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4',
-  media_mixer: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerFun.mp4',
-  '3d_engine': 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerEscapes.mp4',
+  song_studio: 'https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4',
+  media_mixer: 'https://interactive-examples.mdn.mozilla.net/media/cc0-videos/friday.mp4',
+  '3d_engine': 'https://media.w3.org/2010/05/video/movie_300.mp4',
   office_suite: 'https://interactive-examples.mdn.mozilla.net/media/cc0-videos/friday.mp4',
   image_studio: 'https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4',
 };
+
+interface CachedShowcaseSpec {
+  tutorialTitle: string;
+  targetTab: string;
+  category: 'creative_ai' | '3d_modeling' | 'video_editing' | 'prompt_engineering';
+  badgeLabel: string;
+  summary: string;
+  narrationScript: string;
+  samplePrompt: string;
+  showcaseImagePrompt: string;
+  steps: DynamicTutorialStep[];
+}
+
+const showcaseSpecCache = new Map<string, { expiresAt: number; data: CachedShowcaseSpec }>();
+const showcaseModelCooldownUntil = new Map<string, number>();
 
 export async function generateDynamicFeatureTutorialShowcase(params: {
   featureId?: string;
@@ -2482,57 +2497,100 @@ Platform context: ICALL-OG offers 32+ integrated creative studios including Zero
       ],
     };
 
-    const modelsToTry: Array<{ model: string; thinkingLevel: 'low' | 'minimal' }> = [
-      { model: 'gemini-helium', thinkingLevel: 'low' },
+    const modelsToTry: Array<{ model: string; thinkingLevel: 'minimal' | 'low' }> = [
+      { model: 'gemini-helium', thinkingLevel: 'minimal' },
       { model: 'gemini-3.5-flash-lite', thinkingLevel: 'minimal' },
     ];
 
-    let structuredLoaded = false;
-    for (const candidate of modelsToTry) {
-      if (structuredLoaded) break;
-      try {
-        const interaction = await client.interactions.create(
-          {
-            model: candidate.model,
-            input: promptInput,
-            store: false,
-            generation_config: {
-              thinking_level: candidate.thinkingLevel,
+    const cacheKey = `${featureId}|${topicText.toLowerCase()}|${visualStyle.toLowerCase()}`;
+    const cachedSpec = showcaseSpecCache.get(cacheKey);
+    if (cachedSpec && Date.now() < cachedSpec.expiresAt) {
+      tutorialTitle = cachedSpec.data.tutorialTitle;
+      targetTab = cachedSpec.data.targetTab;
+      if (!params.category) defaultCat = cachedSpec.data.category;
+      badgeLabel = cachedSpec.data.badgeLabel;
+      summary = cachedSpec.data.summary;
+      narrationScript = cachedSpec.data.narrationScript;
+      samplePrompt = cachedSpec.data.samplePrompt;
+      showcaseImagePrompt = cachedSpec.data.showcaseImagePrompt;
+      steps = cachedSpec.data.steps;
+    } else {
+      let structuredLoaded = false;
+      for (const candidate of modelsToTry) {
+        if (structuredLoaded) break;
+        const cooldownUntil = showcaseModelCooldownUntil.get(candidate.model) || 0;
+        if (Date.now() < cooldownUntil) continue;
+        try {
+          const interaction = await client.interactions.create(
+            {
+              model: candidate.model,
+              input: promptInput,
+              store: false,
+              generation_config: {
+                thinking_level: candidate.thinkingLevel,
+              },
+              response_format: {
+                type: 'text',
+                mime_type: 'application/json',
+                schema: jsonSchema,
+              },
             },
-            response_format: {
-              type: 'text',
-              mime_type: 'application/json',
-              schema: jsonSchema,
-            },
-          },
-          { timeout: 12000, maxRetries: 0 }
-        );
+            { timeout: 22000, maxRetries: 0 }
+          );
 
-        const rawText = (interaction.output_text || '').trim();
-        if (!rawText) continue;
-        const cleaned = rawText.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
-        const parsed = JSON.parse(cleaned);
-        if (parsed.tutorialTitle) tutorialTitle = parsed.tutorialTitle;
-        if (parsed.targetTab) targetTab = parsed.targetTab;
-        if (
-          !params.category &&
-          ['creative_ai', '3d_modeling', 'video_editing', 'prompt_engineering'].includes(parsed.category)
-        ) {
-          defaultCat = parsed.category;
+          const rawText = (interaction.output_text || '').trim();
+          if (!rawText) continue;
+          const cleaned = rawText.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
+          const parsed = JSON.parse(cleaned);
+          if (parsed.tutorialTitle) tutorialTitle = parsed.tutorialTitle;
+          if (parsed.targetTab) targetTab = parsed.targetTab;
+          if (
+            !params.category &&
+            ['creative_ai', '3d_modeling', 'video_editing', 'prompt_engineering'].includes(parsed.category)
+          ) {
+            defaultCat = parsed.category;
+          }
+          if (parsed.badgeLabel) badgeLabel = parsed.badgeLabel;
+          if (parsed.summary) summary = parsed.summary;
+          if (parsed.narrationScript) narrationScript = parsed.narrationScript;
+          if (parsed.samplePrompt) samplePrompt = parsed.samplePrompt;
+          if (parsed.showcaseImagePrompt) showcaseImagePrompt = parsed.showcaseImagePrompt;
+          if (Array.isArray(parsed.steps) && parsed.steps.length > 0) {
+            steps = parsed.steps.slice(0, 4);
+          }
+          if (showcaseSpecCache.size >= 40) {
+            const oldestKey = showcaseSpecCache.keys().next().value;
+            if (oldestKey) showcaseSpecCache.delete(oldestKey);
+          }
+          showcaseSpecCache.set(cacheKey, {
+            expiresAt: Date.now() + 5 * 60 * 1000,
+            data: {
+              tutorialTitle,
+              targetTab,
+              category: defaultCat,
+              badgeLabel,
+              summary,
+              narrationScript,
+              samplePrompt,
+              showcaseImagePrompt,
+              steps,
+            },
+          });
+          structuredLoaded = true;
+        } catch (err) {
+          showcaseModelCooldownUntil.set(candidate.model, Date.now() + 2 * 60 * 1000);
+          const reason = getShortErrorReason(err);
+          const isTimeout = /timeout|aborted/i.test(reason);
+          if (isTimeout) {
+            console.info(
+              `generateDynamicFeatureTutorialShowcase (${candidate.model}) slow response; using curated fallback (2m cooldown).`
+            );
+          } else {
+            console.warn(
+              `generateDynamicFeatureTutorialShowcase (${candidate.model}) fallback: ${reason}`
+            );
+          }
         }
-        if (parsed.badgeLabel) badgeLabel = parsed.badgeLabel;
-        if (parsed.summary) summary = parsed.summary;
-        if (parsed.narrationScript) narrationScript = parsed.narrationScript;
-        if (parsed.samplePrompt) samplePrompt = parsed.samplePrompt;
-        if (parsed.showcaseImagePrompt) showcaseImagePrompt = parsed.showcaseImagePrompt;
-        if (Array.isArray(parsed.steps) && parsed.steps.length > 0) {
-          steps = parsed.steps.slice(0, 4);
-        }
-        structuredLoaded = true;
-      } catch (err) {
-        console.warn(
-          `generateDynamicFeatureTutorialShowcase (${candidate.model}) fallback: ${getShortErrorReason(err)}`
-        );
       }
     }
   }
