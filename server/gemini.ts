@@ -7,6 +7,7 @@ function getGeminiClient(): GoogleGenAI | null {
     aiClient = new GoogleGenAI({
       apiKey: process.env.GEMINI_API_KEY,
       httpOptions: {
+        timeout: 25000,
         headers: {
           'User-Agent': 'aistudio-build',
         },
@@ -14,6 +15,28 @@ function getGeminiClient(): GoogleGenAI | null {
     });
   }
   return aiClient;
+}
+
+function getShortErrorReason(err: unknown): string {
+  if (!err) return 'Unknown error';
+  const e = err as { message?: string; name?: string; cause?: { code?: string; name?: string; message?: string } };
+  const causePart = e.cause?.name || e.cause?.code || e.cause?.message;
+  const base = e.message || e.name || String(err);
+  return causePart ? `${base} (${causePart})` : base;
+}
+
+async function withSoftTimeout<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<T>((resolve) => {
+        timer = setTimeout(() => resolve(fallback), ms);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }
 
 export async function generateMentorResponse(
@@ -1781,6 +1804,48 @@ export function generateServerWavDataUrl(
   return `data:audio/wav;base64,${buffer.toString('base64')}`;
 }
 
+const TTS_CACHE_MAX_ENTRIES = 80;
+const ttsAudioCache = new Map<string, { audioUrl: string; modelUsed: string }>();
+const ttsQuotaCooldownUntil = new Map<string, number>();
+
+function isQuotaError(err: unknown): boolean {
+  const msg = String((err as { message?: string })?.message || err || '');
+  const status = (err as { status?: number | string })?.status;
+  return (
+    status === 429 ||
+    status === 'RESOURCE_EXHAUSTED' ||
+    msg.includes('"code":429') ||
+    msg.includes('RESOURCE_EXHAUSTED') ||
+    msg.toLowerCase().includes('quota')
+  );
+}
+
+function parseRetryDelayMs(err: unknown): number {
+  const msg = String((err as { message?: string })?.message || err || '');
+  const retrySecMatch = msg.match(/"retryDelay"\s*:\s*"(\d+(?:\.\d+)?)s"/);
+  if (retrySecMatch) {
+    const ms = Math.ceil(parseFloat(retrySecMatch[1]) * 1000);
+    return Math.min(24 * 60 * 60 * 1000, Math.max(60 * 1000, ms));
+  }
+  const humanMatch = msg.match(/Please retry in\s+(?:(\d+)h)?(?:(\d+)m)?(?:(\d+(?:\.\d+)?)s)?/i);
+  if (humanMatch && (humanMatch[1] || humanMatch[2] || humanMatch[3])) {
+    const hours = Number(humanMatch[1] || 0);
+    const mins = Number(humanMatch[2] || 0);
+    const secs = Number(humanMatch[3] || 0);
+    const ms = Math.ceil((hours * 3600 + mins * 60 + secs) * 1000);
+    if (ms > 0) return Math.min(24 * 60 * 60 * 1000, Math.max(60 * 1000, ms));
+  }
+  return 15 * 60 * 1000;
+}
+
+function setTtsCache(key: string, value: { audioUrl: string; modelUsed: string }) {
+  if (ttsAudioCache.size >= TTS_CACHE_MAX_ENTRIES) {
+    const oldestKey = ttsAudioCache.keys().next().value;
+    if (oldestKey) ttsAudioCache.delete(oldestKey);
+  }
+  ttsAudioCache.set(key, value);
+}
+
 export async function generateAiSpeech(params: {
   text: string;
   voicePreset?: string;
@@ -1803,10 +1868,20 @@ export async function generateAiSpeech(params: {
     voiceName = 'Charon';
   }
 
-  if (client) {
+  const cacheKey = `${voiceName}|${pitchShift}|${cleanText}`;
+  const cached = ttsAudioCache.get(cacheKey);
+  if (cached) {
+    return cached;
+  }
+
+  const ttsModel = 'gemini-3.8-flash-lite-tts';
+  const cooldownUntil = ttsQuotaCooldownUntil.get(ttsModel) || 0;
+  const now = Date.now();
+
+  if (client && now >= cooldownUntil) {
     try {
       const response = await client.models.generateContent({
-        model: 'gemini-3.8-flash-lite-tts',
+        model: ttsModel,
         contents: [{ parts: [{ text: cleanText }] }],
         config: {
           responseModalities: ['AUDIO'],
@@ -1821,21 +1896,33 @@ export async function generateAiSpeech(params: {
       const inlineData = response.candidates?.[0]?.content?.parts?.[0]?.inlineData;
       if (inlineData?.data) {
         const mime = inlineData.mimeType || 'audio/wav';
-        return {
+        const result = {
           audioUrl: `data:${mime};base64,${inlineData.data}`,
-          modelUsed: 'gemini-3.8-flash-lite-tts',
+          modelUsed: ttsModel,
         };
+        setTtsCache(cacheKey, result);
+        return result;
       }
     } catch (err) {
-      console.warn('Gemini TTS fallback triggered:', err);
+      if (isQuotaError(err)) {
+        const cooldownMs = parseRetryDelayMs(err);
+        ttsQuotaCooldownUntil.set(ttsModel, Date.now() + cooldownMs);
+        const cooldownMins = Math.max(1, Math.round(cooldownMs / 60000));
+        console.warn(
+          `Gemini TTS (${ttsModel}) daily quota reached; pausing remote TTS calls for ~${cooldownMins}m and using local WAV fallback.`
+        );
+      } else {
+        console.warn(`Gemini TTS (${ttsModel}) fallback: ${getShortErrorReason(err)}`);
+      }
     }
   }
 
   const estDuration = Math.min(10, Math.max(3, Math.ceil(cleanText.split(/\s+/).length / 3)));
-  return {
+  const fallbackResult = {
     audioUrl: generateServerWavDataUrl(`${voicePreset}:${cleanText.slice(0, 40)}`, estDuration, pitchShift),
     modelUsed: 'icallog-harmonic-wav-synth',
   };
+  return fallbackResult;
 }
 
 export interface RefineStudioPromptPayload {
@@ -2259,114 +2346,156 @@ export async function generateDynamicFeatureTutorialShowcase(params: {
   ];
 
   if (client) {
-    try {
-      const response = await client.models.generateContent({
-        model: 'gemini-3.8-flash',
-        contents: `Create a concise, practical AI video tutorial storyboard and visual image showcase specification for our creative platform ICALL-OG.
+    const promptInput = `Create a concise, practical AI video tutorial storyboard and visual image showcase specification for our creative platform ICALL-OG.
 Selected Studio ID: "${featureId}"
 User Topic / Feature Focus: "${topicText}"
 Visual Style Preference: "${visualStyle}"
 
-Platform context: ICALL-OG offers 32+ integrated creative studios including Zero-Lag 60FPS Arcade Game Maker (with Touch, D-Pad, Gamepad & WebM Clip Recorder), Film/Series/Anime/Cartoon Screenplay & Storyboard Suite, A-Z Song & Lyrics Studio, Image+Video Media Mixture Studio, 3D WebGL 17-Bone Rigging & Metaverse, Expandable Office Docs/PPT/Excel, Brand Identity Cards/Fonts, and Latest Releases Radar. Every feature includes a Genre + Theme + Description Box and Instant Refine.`,
-        config: {
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.OBJECT,
+Platform context: ICALL-OG offers 32+ integrated creative studios including Zero-Lag 60FPS Arcade Game Maker (with Touch, D-Pad, Gamepad & WebM Clip Recorder), Film/Series/Anime/Cartoon Screenplay & Storyboard Suite, A-Z Song & Lyrics Studio, Image+Video Media Mixture Studio, 3D WebGL 17-Bone Rigging & Metaverse, Expandable Office Docs/PPT/Excel, Brand Identity Cards/Fonts, and Latest Releases Radar. Every feature includes a Genre + Theme + Description Box and Instant Refine.`;
+
+    const jsonSchema = {
+      type: 'object',
+      properties: {
+        tutorialTitle: { type: 'string' },
+        targetTab: {
+          type: 'string',
+          description:
+            'One of: game_studio, film_studio, manga_storyboard, song_studio, media_mixer, 3d_engine, holo_sculpt_3d, metaverse_world, quantum_director, office_suite, design_studio, image_studio, video_audio, auto_dubbing, pro_camera, latest_releases',
+        },
+        category: {
+          type: 'string',
+          description: 'One of: creative_ai, 3d_modeling, video_editing, prompt_engineering',
+        },
+        badgeLabel: { type: 'string' },
+        summary: { type: 'string' },
+        narrationScript: {
+          type: 'string',
+          description: 'Natural 2-sentence Hinglish + English narration script for voiceover.',
+        },
+        samplePrompt: {
+          type: 'string',
+          description: 'Ready-to-use detailed creative prompt the user can launch directly in the target studio.',
+        },
+        showcaseImagePrompt: {
+          type: 'string',
+          description: 'Detailed visual scene prompt showcasing this creative feature in action.',
+        },
+        steps: {
+          type: 'array',
+          items: {
+            type: 'object',
             properties: {
-              tutorialTitle: { type: Type.STRING },
-              targetTab: {
-                type: Type.STRING,
-                description:
-                  'One of: game_studio, film_studio, manga_storyboard, song_studio, media_mixer, 3d_engine, holo_sculpt_3d, metaverse_world, quantum_director, office_suite, design_studio, image_studio, video_audio, auto_dubbing, pro_camera, latest_releases',
-              },
-              category: {
-                type: Type.STRING,
-                description: 'One of: creative_ai, 3d_modeling, video_editing, prompt_engineering',
-              },
-              badgeLabel: { type: Type.STRING },
-              summary: { type: Type.STRING },
-              narrationScript: {
-                type: Type.STRING,
-                description: 'Natural 2-sentence Hinglish + English narration script for voiceover.',
-              },
-              samplePrompt: {
-                type: Type.STRING,
-                description: 'Ready-to-use detailed creative prompt the user can launch directly in the target studio.',
-              },
-              showcaseImagePrompt: {
-                type: Type.STRING,
-                description: 'Detailed visual scene prompt showcasing this creative feature in action.',
-              },
-              steps: {
-                type: Type.ARRAY,
-                items: {
-                  type: Type.OBJECT,
-                  properties: {
-                    stepNumber: { type: Type.INTEGER },
-                    heading: { type: Type.STRING },
-                    instruction: { type: Type.STRING },
-                    visualCue: { type: Type.STRING },
-                  },
-                  required: ['stepNumber', 'heading', 'instruction', 'visualCue'],
-                },
-              },
+              stepNumber: { type: 'integer' },
+              heading: { type: 'string' },
+              instruction: { type: 'string' },
+              visualCue: { type: 'string' },
             },
-            required: [
-              'tutorialTitle',
-              'targetTab',
-              'category',
-              'badgeLabel',
-              'summary',
-              'narrationScript',
-              'samplePrompt',
-              'showcaseImagePrompt',
-              'steps',
-            ],
+            required: ['stepNumber', 'heading', 'instruction', 'visualCue'],
           },
         },
-      });
+      },
+      required: [
+        'tutorialTitle',
+        'targetTab',
+        'category',
+        'badgeLabel',
+        'summary',
+        'narrationScript',
+        'samplePrompt',
+        'showcaseImagePrompt',
+        'steps',
+      ],
+    };
 
-      const parsed = JSON.parse(response.text || '{}');
-      if (parsed.tutorialTitle) tutorialTitle = parsed.tutorialTitle;
-      if (parsed.targetTab) targetTab = parsed.targetTab;
-      if (
-        !params.category &&
-        ['creative_ai', '3d_modeling', 'video_editing', 'prompt_engineering'].includes(parsed.category)
-      ) {
-        defaultCat = parsed.category;
+    const modelsToTry: Array<{ model: string; thinkingLevel: 'low' | 'minimal' }> = [
+      { model: 'gemini-helium', thinkingLevel: 'low' },
+      { model: 'gemini-3.5-flash-lite', thinkingLevel: 'minimal' },
+    ];
+
+    let structuredLoaded = false;
+    for (const candidate of modelsToTry) {
+      if (structuredLoaded) break;
+      try {
+        const interaction = await client.interactions.create(
+          {
+            model: candidate.model,
+            input: promptInput,
+            store: false,
+            generation_config: {
+              thinking_level: candidate.thinkingLevel,
+            },
+            response_format: {
+              type: 'text',
+              mime_type: 'application/json',
+              schema: jsonSchema,
+            },
+          },
+          { timeout: 12000, maxRetries: 0 }
+        );
+
+        const rawText = (interaction.output_text || '').trim();
+        if (!rawText) continue;
+        const cleaned = rawText.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
+        const parsed = JSON.parse(cleaned);
+        if (parsed.tutorialTitle) tutorialTitle = parsed.tutorialTitle;
+        if (parsed.targetTab) targetTab = parsed.targetTab;
+        if (
+          !params.category &&
+          ['creative_ai', '3d_modeling', 'video_editing', 'prompt_engineering'].includes(parsed.category)
+        ) {
+          defaultCat = parsed.category;
+        }
+        if (parsed.badgeLabel) badgeLabel = parsed.badgeLabel;
+        if (parsed.summary) summary = parsed.summary;
+        if (parsed.narrationScript) narrationScript = parsed.narrationScript;
+        if (parsed.samplePrompt) samplePrompt = parsed.samplePrompt;
+        if (parsed.showcaseImagePrompt) showcaseImagePrompt = parsed.showcaseImagePrompt;
+        if (Array.isArray(parsed.steps) && parsed.steps.length > 0) {
+          steps = parsed.steps.slice(0, 4);
+        }
+        structuredLoaded = true;
+      } catch (err) {
+        console.warn(
+          `generateDynamicFeatureTutorialShowcase (${candidate.model}) fallback: ${getShortErrorReason(err)}`
+        );
       }
-      if (parsed.badgeLabel) badgeLabel = parsed.badgeLabel;
-      if (parsed.summary) summary = parsed.summary;
-      if (parsed.narrationScript) narrationScript = parsed.narrationScript;
-      if (parsed.samplePrompt) samplePrompt = parsed.samplePrompt;
-      if (parsed.showcaseImagePrompt) showcaseImagePrompt = parsed.showcaseImagePrompt;
-      if (Array.isArray(parsed.steps) && parsed.steps.length > 0) {
-        steps = parsed.steps.slice(0, 4);
-      }
-    } catch (err) {
-      console.warn('generateDynamicFeatureTutorialShowcase structured JSON fallback:', err);
     }
   }
 
-  // Generate dynamic AI Showcase Image & AI Narration Voiceover in parallel
+  // Generate dynamic AI Showcase Image & AI Narration Voiceover in parallel with soft timeouts
   const [imgRes, speechRes] = await Promise.all([
-    generateAiImage({
-      prompt: showcaseImagePrompt,
-      style: visualStyle,
-      resolution: '4K',
-      aspectRatio: '16:9',
-    }).catch(() => ({
-      imageUrl: '',
-      prompt: showcaseImagePrompt,
-      source: 'fallback',
-    })),
-    generateAiSpeech({
-      text: narrationScript,
-      voicePreset: 'Zephyr (Studio)',
-    }).catch(() => ({
-      audioUrl: '',
-      modelUsed: 'fallback',
-    })),
+    withSoftTimeout(
+      generateAiImage({
+        prompt: showcaseImagePrompt,
+        style: visualStyle,
+        resolution: '4K',
+        aspectRatio: '16:9',
+      }).catch(() => ({
+        imageUrl: '',
+        prompt: showcaseImagePrompt,
+        source: 'fallback',
+      })),
+      15000,
+      {
+        imageUrl: '',
+        prompt: showcaseImagePrompt,
+        source: 'timeout-fallback',
+      }
+    ),
+    withSoftTimeout(
+      generateAiSpeech({
+        text: narrationScript,
+        voicePreset: 'Zephyr (Studio)',
+      }).catch(() => ({
+        audioUrl: '',
+        modelUsed: 'fallback',
+      })),
+      15000,
+      {
+        audioUrl: '',
+        modelUsed: 'timeout-fallback',
+      }
+    ),
   ]);
 
   const videoPreviewUrl =

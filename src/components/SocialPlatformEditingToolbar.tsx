@@ -562,6 +562,33 @@ export const SocialPlatformEditingToolbar: React.FC<SocialPlatformEditingToolbar
               className="w-full accent-indigo-500 cursor-pointer h-1.5 bg-slate-800 rounded-lg"
             />
           </div>
+
+          {/* Tool 6: Launch Real Trimmer / Cropper / Cut / Add / Delete Studio */}
+          <div className="p-3.5 rounded-2xl bg-gradient-to-br from-pink-950/60 via-slate-900/90 to-cyan-950/60 border border-pink-500/40 flex flex-col justify-between gap-2.5">
+            <div>
+              <span className="text-xs font-bold text-white flex items-center gap-1.5">
+                <Crop className="w-3.5 h-3.5 text-pink-400" />
+                Real Cut / Crop / Add / Delete
+              </span>
+              <p className="text-[10px] text-slate-300 mt-1">
+                Open the full studio to actually trim, cut segments, crop, add text/logo/music, and export real WebM, WAV, PNG/JPG/WebP files.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                const targetMode = mediaType === 'image' ? 'image' : 'video';
+                window.dispatchEvent(new CustomEvent('icallog_open_media_editor', { detail: { mode: targetMode } }));
+                if (onNotify) {
+                  onNotify('Trim & Edit Studio', `Opened real ${targetMode} trimmer, cropper & exporter.`, 'success');
+                }
+              }}
+              className="w-full py-2 px-3 rounded-xl bg-gradient-to-r from-pink-500 to-cyan-500 hover:from-pink-400 hover:to-cyan-400 text-white text-[11px] font-bold flex items-center justify-center gap-1.5 shadow-lg shadow-pink-500/20 transition-all cursor-pointer"
+            >
+              <Scissors className="w-3.5 h-3.5" />
+              <span>Open Full Trimmer &amp; Editor</span>
+            </button>
+          </div>
         </div>
       )}
 

@@ -19,6 +19,7 @@ export type ActiveTab =
   | '3d_engine'
   | 'image_studio'
   | 'video_audio'
+  | 'media_editor'
   | 'film_studio'
   | 'media_mixer'
   | 'song_studio'

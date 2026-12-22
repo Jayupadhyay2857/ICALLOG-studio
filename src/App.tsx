@@ -29,6 +29,7 @@ import { DesignIdentitySuite } from './components/DesignIdentitySuite.tsx';
 import { MemeGifStudio } from './components/MemeGifStudio.tsx';
 import { ProfileSettingsModal, ProfileTab } from './components/ProfileSettingsModal.tsx';
 import { MediaMixerStudio } from './components/MediaMixerStudio.tsx';
+import { MediaEditorTrimmerStudio, MediaEditorMode } from './components/MediaEditorTrimmerStudio.tsx';
 import { SongMusicStudio } from './components/SongMusicStudio.tsx';
 import { ProjectsHub } from './components/ProjectsHub.tsx';
 import { WelcomeBlog } from './components/WelcomeBlog.tsx';
@@ -109,6 +110,7 @@ export default function App() {
   };
 
   const [activeTab, setActiveTab] = useState<ActiveTab>('welcome_blog');
+  const [mediaEditorMode, setMediaEditorMode] = useState<MediaEditorMode>('video');
   const [officeSubTab, setOfficeSubTab] = useState<'docs' | 'ppt' | 'excel'>('docs');
   const [designSubTab, setDesignSubTab] = useState<'favicon' | 'badges' | 'business_cards' | 'resume'>('favicon');
   const [isDarkMode, setIsDarkMode] = useState<boolean>(() => {
@@ -227,14 +229,24 @@ export default function App() {
       setIsVoiceHistoryOpen(true);
     };
 
+    const handleOpenMediaEditorEvent = (e: Event) => {
+      const detail = (e as CustomEvent<{ mode?: MediaEditorMode }>).detail;
+      if (detail?.mode && ['video', 'audio', 'image'].includes(detail.mode)) {
+        setMediaEditorMode(detail.mode);
+      }
+      setActiveTab('media_editor');
+    };
+
     window.addEventListener('keydown', handleGlobalKeys);
     window.addEventListener('app:open-global-search', handleOpenSearchCustomEvent);
     window.addEventListener('app:open-voice-history', handleOpenVoiceHistoryCustomEvent);
+    window.addEventListener('icallog_open_media_editor', handleOpenMediaEditorEvent);
 
     return () => {
       window.removeEventListener('keydown', handleGlobalKeys);
       window.removeEventListener('app:open-global-search', handleOpenSearchCustomEvent);
       window.removeEventListener('app:open-voice-history', handleOpenVoiceHistoryCustomEvent);
+      window.removeEventListener('icallog_open_media_editor', handleOpenMediaEditorEvent);
     };
   }, [isGlobalSearchOpen, isVoiceHistoryOpen]);
 
@@ -797,6 +809,12 @@ export default function App() {
             user={user}
             tokenBalance={user.tokenBalance}
             openPaymentModal={() => setIsProfileModalOpen(true)}
+            onNotify={notify}
+          />
+        )}
+        {activeTab === 'media_editor' && (
+          <MediaEditorTrimmerStudio
+            initialMode={mediaEditorMode}
             onNotify={notify}
           />
         )}
