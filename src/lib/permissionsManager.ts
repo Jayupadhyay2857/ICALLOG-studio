@@ -6,19 +6,25 @@ import { MASTER_ENTERTAINMENT_CATALOG, MASTER_CHARACTER_REPOSITORY } from './ent
  * and auto-syncs all cartoons, anime, movies, series, and character profiles so no content is ever missed.
  */
 
+export type ConsentChoice = 'allow_all' | 'allow_selected' | 'deny' | null;
+
 export interface AppPermissions {
   essential: boolean; // LocalStorage & Session
   storage: boolean; // IndexedDB & persistent offline vault
   gpuHardware: boolean; // WebGL & GPU acceleration
   analytics: boolean; // Performance telemetry
-  mediaDevices: boolean; // Camera & Mic
+  microphone: boolean; // Microphone access
+  camera: boolean; // Camera access
+  mediaDevices: boolean; // Legacy combined Camera & Mic flag
   location: boolean; // Geolocation
   notifications: boolean; // Web Push
-  autoStartAccess: boolean; // Auto-activate permissions on app start
-  hasConsented: boolean; // User has confirmed
+  autoStartAccess: boolean; // Auto-activate non-sensitive engine readiness on start
+  consentChoice?: ConsentChoice; // User's explicit cookie-style choice
+  hasConsented: boolean; // User has confirmed via Allow / Allow Selected / Deny
 }
 
 export const PERMISSIONS_STORAGE_KEY = 'icallog_cookie_permissions_v1';
+export const CONSENT_CHOICE_KEY = 'icallog_access_consent_choice_v2';
 export const AUTO_START_KEY = 'icallog_auto_start_permissions_v1';
 
 export function getDefaultPermissions(): AppPermissions {
@@ -26,12 +32,15 @@ export function getDefaultPermissions(): AppPermissions {
     essential: true,
     storage: true,
     gpuHardware: true,
-    analytics: true,
-    mediaDevices: true, // Auto-start enabled as requested by user
-    location: false, // Location optional for privacy, can be enabled
+    analytics: false,
+    microphone: false,
+    camera: false,
+    mediaDevices: false,
+    location: false,
     notifications: false,
-    autoStartAccess: true, // Default to true so app is ready on launch
-    hasConsented: true, // Auto-consented on start, editable in settings
+    autoStartAccess: false,
+    consentChoice: null,
+    hasConsented: false,
   };
 }
 
@@ -39,11 +48,19 @@ export function getStoredPermissions(): AppPermissions {
   if (typeof window === 'undefined') return getDefaultPermissions();
   try {
     const saved = localStorage.getItem(PERMISSIONS_STORAGE_KEY);
+    const choice = (localStorage.getItem(CONSENT_CHOICE_KEY) as ConsentChoice) || null;
     if (saved) {
       const parsed = JSON.parse(saved);
+      const mic = parsed.microphone ?? parsed.mediaDevices ?? false;
+      const cam = parsed.camera ?? parsed.mediaDevices ?? false;
       return {
         ...getDefaultPermissions(),
         ...parsed,
+        microphone: mic,
+        camera: cam,
+        mediaDevices: Boolean(mic || cam),
+        consentChoice: choice || parsed.consentChoice || null,
+        hasConsented: Boolean(choice || parsed.consentChoice),
       };
     }
   } catch {
@@ -55,9 +72,16 @@ export function getStoredPermissions(): AppPermissions {
 export function savePermissions(perms: AppPermissions): void {
   if (typeof window === 'undefined') return;
   try {
-    localStorage.setItem(PERMISSIONS_STORAGE_KEY, JSON.stringify(perms));
-    localStorage.setItem(AUTO_START_KEY, perms.autoStartAccess ? 'true' : 'false');
-    window.dispatchEvent(new CustomEvent('app:permissions-changed', { detail: perms }));
+    const normalized: AppPermissions = {
+      ...perms,
+      mediaDevices: Boolean(perms.microphone || perms.camera || perms.mediaDevices),
+    };
+    localStorage.setItem(PERMISSIONS_STORAGE_KEY, JSON.stringify(normalized));
+    if (normalized.consentChoice) {
+      localStorage.setItem(CONSENT_CHOICE_KEY, normalized.consentChoice);
+    }
+    localStorage.setItem(AUTO_START_KEY, normalized.autoStartAccess ? 'true' : 'false');
+    window.dispatchEvent(new CustomEvent('app:permissions-changed', { detail: normalized }));
   } catch {
     // ignore
   }
@@ -85,41 +109,29 @@ export function autoSyncAllEntertainmentAndCartoons(): void {
 }
 
 /**
- * Auto-initialize permissions on application startup
- * Runs seamlessly in the background without blocking the UI
+ * Initialize essential app readiness on startup without overriding the user's
+ * cookie/access consent choice (Allow / Allow Selected / Deny).
  */
 export async function autoInitializeAppAccess(): Promise<AppPermissions> {
   const current = getStoredPermissions();
 
-  // If autoStart is enabled (which defaults to true), prime the environment & auto-sync all cartoons / media
-  if (current.autoStartAccess) {
-    // 1. Prime essential storage
+  // 1. Prime essential local storage timestamp
+  try {
+    localStorage.setItem('icallog_boot_timestamp', Date.now().toString());
+  } catch (e) {
+    console.warn('LocalStorage priming issue:', e);
+  }
+
+  // 2. Sync offline catalog metadata
+  autoSyncAllEntertainmentAndCartoons();
+
+  // 3. Check WebGL capability silently if GPU acceleration is enabled
+  if (current.gpuHardware && typeof document !== 'undefined') {
     try {
-      localStorage.setItem('icallog_boot_timestamp', Date.now().toString());
+      const testCanvas = document.createElement('canvas');
+      testCanvas.getContext('webgl2') || testCanvas.getContext('webgl');
     } catch (e) {
-      console.warn('LocalStorage priming issue:', e);
-    }
-
-    // 2. Auto-sync all cartoons, anime, and entertainment catalog items
-    autoSyncAllEntertainmentAndCartoons();
-
-    // 3. Prime WebGL context readiness (check support)
-    if (current.gpuHardware && typeof document !== 'undefined') {
-      try {
-        const testCanvas = document.createElement('canvas');
-        const gl = testCanvas.getContext('webgl2') || testCanvas.getContext('webgl');
-        if (gl) {
-          // Hardware acceleration active
-        }
-      } catch (e) {
-        console.warn('WebGL init check:', e);
-      }
-    }
-
-    // 4. Mark hasConsented true so blocking modal does not disrupt startup
-    if (!current.hasConsented) {
-      current.hasConsented = true;
-      savePermissions(current);
+      console.warn('WebGL init check:', e);
     }
   }
 

@@ -4,7 +4,7 @@
  * offline fallback via Stale-While-Revalidate and Cache-First strategies.
  */
 
-const CACHE_VERSION = 'icallog-pwa-v1';
+const CACHE_VERSION = 'icallog-pwa-v2';
 const STATIC_CACHE = `static-${CACHE_VERSION}`;
 const RUNTIME_CACHE = `runtime-${CACHE_VERSION}`;
 
@@ -17,6 +17,38 @@ const PRECACHE_ASSETS = [
   'https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&family=Syne:wght@600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap',
 ];
 
+function isCacheableUrl(rawUrl) {
+  try {
+    const parsed = new URL(rawUrl);
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+function isCacheableResponse(response) {
+  return (
+    response &&
+    response.ok &&
+    response.status === 200 &&
+    (response.type === 'basic' || response.type === 'cors')
+  );
+}
+
+function safeCachePut(cacheName, request, response) {
+  const reqUrl = typeof request === 'string' ? request : request && request.url;
+  if (!reqUrl || !isCacheableUrl(reqUrl) || !isCacheableResponse(response)) {
+    return Promise.resolve();
+  }
+  const cloned = response.clone();
+  return caches
+    .open(cacheName)
+    .then((cache) => cache.put(request, cloned))
+    .catch(() => {
+      // Ignore quota/unsupported-scheme cache errors silently
+    });
+}
+
 // Installation: Precache critical static shell
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -27,7 +59,9 @@ self.addEventListener('install', (event) => {
           PRECACHE_ASSETS.map((url) =>
             fetch(url, { cache: 'reload' })
               .then((res) => {
-                if (res.ok) return cache.put(url, res);
+                if (isCacheableResponse(res)) {
+                  return cache.put(url, res);
+                }
               })
               .catch((err) => console.warn('[SW] Could not precache asset:', url, err))
           )
@@ -56,15 +90,34 @@ self.addEventListener('activate', (event) => {
 // Fetch: Strategy depending on request type
 self.addEventListener('fetch', (event) => {
   const { request } = event;
-  const url = new URL(request.url);
 
   // Skip non-GET requests (cannot be cached in CacheStorage)
   if (request.method !== 'GET') {
     return;
   }
 
+  // Strictly ignore non-HTTP(S) schemes such as chrome-extension://, moz-extension://, data:, blob:
+  if (!isCacheableUrl(request.url)) {
+    return;
+  }
+
+  let url;
+  try {
+    url = new URL(request.url);
+  } catch {
+    return;
+  }
+
+  // Only handle same-origin requests and Google Fonts
+  const isSameOrigin = url.origin === self.location.origin;
+  const isGoogleFonts =
+    url.hostname === 'fonts.googleapis.com' || url.hostname === 'fonts.gstatic.com';
+  if (!isSameOrigin && !isGoogleFonts) {
+    return;
+  }
+
   // Handle API Requests (/api/*)
-  if (url.pathname.startsWith('/api/')) {
+  if (isSameOrigin && url.pathname.startsWith('/api/')) {
     event.respondWith(
       fetch(request).catch(() => {
         // Return offline synthetic JSON response so app does not crash
@@ -93,9 +146,7 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(
       fetch(request)
         .then((response) => {
-          // Cache fresh copy of HTML
-          const clone = response.clone();
-          caches.open(STATIC_CACHE).then((cache) => cache.put(request, clone));
+          safeCachePut(STATIC_CACHE, request, response);
           return response;
         })
         .catch(() => {
@@ -114,17 +165,12 @@ self.addEventListener('fetch', (event) => {
     caches.match(request).then((cachedResponse) => {
       const fetchPromise = fetch(request)
         .then((networkResponse) => {
-          if (networkResponse && networkResponse.status === 200) {
-            const responseToCache = networkResponse.clone();
-            caches.open(RUNTIME_CACHE).then((cache) => {
-              cache.put(request, responseToCache);
-            });
-          }
+          safeCachePut(RUNTIME_CACHE, request, networkResponse);
           return networkResponse;
         })
         .catch(() => {
-          // Return null if network fails; cachedResponse will be returned
-          return null;
+          // Return cachedResponse if available, otherwise let browser handle gracefully
+          return cachedResponse || Response.error();
         });
 
       return cachedResponse || fetchPromise;

@@ -838,8 +838,8 @@ export default function App() {
               AES-256-GCM Secure
             </span>
             <button
-              onClick={() => handleOpenProfileModal('cookies')}
-              className="text-slate-400 hover:text-cyan-400 transition-colors font-mono"
+              onClick={() => setIsCookieModalOpen(true)}
+              className="text-slate-400 hover:text-cyan-400 transition-colors font-mono cursor-pointer"
             >
               Privacy & Permissions
             </button>
@@ -857,8 +857,14 @@ export default function App() {
       <CookieConsentModal
         isOpen={isCookieModalOpen}
         onClose={() => setIsCookieModalOpen(false)}
-        onSavePermissions={() => {
-          notify('Permissions Saved', 'Your privacy and device permissions preferences have been updated.', 'success');
+        onSavePermissions={(_perms, choice) => {
+          if (choice === 'allow_all') {
+            notify('All Permissions Allowed', 'Cookies, Microphone, Camera, Location & GPU access enabled.', 'success');
+          } else if (choice === 'allow_selected') {
+            notify('Selected Permissions Saved', 'Only your chosen permissions have been enabled.', 'info');
+          } else {
+            notify('Optional Access Denied', 'Only essential local storage stays active.', 'warning');
+          }
         }}
       />
 
