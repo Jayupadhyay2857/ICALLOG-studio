@@ -3267,16 +3267,16 @@ export const CameraStudio: React.FC<CameraStudioProps> = ({
                   </div>
 
                   <div className="flex flex-wrap items-center justify-center gap-2.5 max-w-lg pt-2">
-                    <button
-                      onClick={() => {
-                        window.open('https://ais-dev-z72lknvwt3vejxxrwes3rb-409805687062.asia-southeast1.run.app', '_blank');
-                      }}
+                    <a
+                      href={typeof window !== 'undefined' && /^https?:/i.test(window.location.href) ? window.location.href : '/'}
+                      target="_blank"
+                      rel="noopener noreferrer"
                       className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-cyan-500 via-blue-600 to-indigo-600 text-white font-bold text-xs shadow-lg hover:brightness-110 flex items-center gap-2 transition-transform hover:scale-105"
                       title="Opens the app in a standalone tab where your browser will prompt Allow Camera Permission"
                     >
                       <ExternalLink className="w-4 h-4 text-cyan-200" />
                       <span>🌐 Open Standalone Tab (Unlocks Webcam)</span>
-                    </button>
+                    </a>
 
                     <button
                       onClick={() => nativeCameraInputRef.current?.click()}

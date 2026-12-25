@@ -291,17 +291,29 @@ export const ProjectsHub: React.FC<ProjectsHubProps> = ({
     }
   };
 
-  // Delete project
+  // Delete project (non-blocking two-click confirmation safe for iframes)
+  const pendingDeleteRef = React.useRef<{ id: string; expiresAt: number } | null>(null);
   const handleDeleteProject = (id: string, title: string, e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
-    if (confirm(`Are you sure you want to delete "${title}"? This cannot be undone.`)) {
-      setProjects((prev) => prev.filter((p) => p.id !== id));
-      onNotify('Project Deleted', `"${title}" has been deleted.`, 'warning');
-      if (activeProject.id === id) {
-        const remaining = projects.filter((p) => p.id !== id);
-        if (remaining.length > 0) {
-          setActiveProject(remaining[0]);
-        }
+    const now = Date.now();
+    const armed = pendingDeleteRef.current;
+    if (!armed || armed.id !== id || now > armed.expiresAt) {
+      pendingDeleteRef.current = { id, expiresAt: now + 5000 };
+      onNotify(
+        'Confirm Delete',
+        `Click delete again within 5 seconds to permanently remove "${title}".`,
+        'warning'
+      );
+      return;
+    }
+
+    pendingDeleteRef.current = null;
+    setProjects((prev) => prev.filter((p) => p.id !== id));
+    onNotify('Project Deleted', `"${title}" has been deleted.`, 'warning');
+    if (activeProject.id === id) {
+      const remaining = projects.filter((p) => p.id !== id);
+      if (remaining.length > 0) {
+        setActiveProject(remaining[0]);
       }
     }
   };

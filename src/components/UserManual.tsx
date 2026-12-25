@@ -215,19 +215,30 @@ export const UserManual: React.FC<UserManualProps> = ({
     );
   };
 
-  // Direct Print Dialog
+  // Direct Print Dialog (popup-safe iframe print with download fallback)
   const handlePrintDoc = () => {
     const html = generateManualHtml(activePackage, activeLangOption.name);
-    const printWindow = window.open('', '_blank');
-    if (printWindow) {
-      printWindow.document.write(html);
-      printWindow.document.close();
-      printWindow.focus();
-      setTimeout(() => {
-        printWindow.print();
-      }, 500);
-    } else {
-      // Fallback to downloading html if popups blocked
+    try {
+      const printFrame = document.createElement('iframe');
+      printFrame.style.position = 'fixed';
+      printFrame.style.right = '0';
+      printFrame.style.bottom = '0';
+      printFrame.style.width = '0';
+      printFrame.style.height = '0';
+      printFrame.style.border = '0';
+      printFrame.srcdoc = html;
+      printFrame.onload = () => {
+        try {
+          printFrame.contentWindow?.focus();
+          printFrame.contentWindow?.print();
+        } catch {
+          handleDownloadHtml();
+        } finally {
+          setTimeout(() => printFrame.remove(), 1500);
+        }
+      };
+      document.body.appendChild(printFrame);
+    } catch {
       handleDownloadHtml();
     }
     setShowDownloadMenu(false);

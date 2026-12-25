@@ -1954,13 +1954,14 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
                           <p>{cameraError}</p>
                         </div>
                         <div className="flex flex-wrap gap-2 pt-1">
-                          <button
-                            type="button"
-                            onClick={() => window.open('https://ais-dev-z72lknvwt3vejxxrwes3rb-409805687062.asia-southeast1.run.app', '_blank')}
+                          <a
+                            href={typeof window !== 'undefined' && /^https?:/i.test(window.location.href) ? window.location.href : '/'}
+                            target="_blank"
+                            rel="noopener noreferrer"
                             className="px-3 py-1.5 rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 text-white text-xs font-bold flex items-center gap-1.5 shadow-md"
                           >
                             <ExternalLink className="w-3.5 h-3.5" /> Open Standalone Tab (Unlocks Webcam)
-                          </button>
+                          </a>
                           <button
                             type="button"
                             onClick={() => nativeCameraInputRef.current?.click()}

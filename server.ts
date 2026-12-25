@@ -28,6 +28,7 @@ import {
   refineStudioPromptInstant,
   fetchLiveLatestReleases,
   generateDynamicFeatureTutorialShowcase,
+  generateSelfEvolvedModule,
   DynamicFeatureShowcaseResult,
 } from './server/gemini.ts';
 import { UserProfile, PaymentTransaction, TransactionRecord, ProjectItem } from './server/types.ts';
@@ -2346,6 +2347,58 @@ app.post('/api/ai/feature-tutorial-showcase', async (req: Request, res: Response
     res.status(500).json({
       success: false,
       error: err?.message || 'Failed to generate dynamic feature tutorial showcase',
+    });
+  }
+});
+
+// 31. Deploy-Safe Self-Evolving Module Generator (Never writes to disk or runs untrusted code on server)
+app.post('/api/ai/evolve-module', async (req: Request, res: Response) => {
+  try {
+    const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
+    if (!checkRateLimit(`evolve:${clientIp}`, 12, 60_000)) {
+      return res.status(429).json({
+        success: false,
+        error: 'Too many evolve requests. Please wait a minute and try again.',
+      });
+    }
+
+    const body = req.body || {};
+    const prompt = typeof body.prompt === 'string' ? body.prompt.trim() : '';
+    if (!prompt || prompt.length < 3) {
+      return res.status(400).json({
+        success: false,
+        error: 'Please describe the feature you want to build (at least 3 characters).',
+      });
+    }
+    if (prompt.length > 1200) {
+      return res.status(400).json({
+        success: false,
+        error: 'Feature description is too long (max 1200 characters).',
+      });
+    }
+
+    const validCategories = ['tool', 'calculator', 'game', 'tracker', 'utility', 'creative'];
+    const category = validCategories.includes(body.category) ? body.category : 'tool';
+    const previousCode = typeof body.previousCode === 'string' ? body.previousCode.slice(0, 28000) : undefined;
+    const feedback = typeof body.feedback === 'string' ? body.feedback.slice(0, 800) : undefined;
+    const runtimeError = typeof body.runtimeError === 'string' ? body.runtimeError.slice(0, 800) : undefined;
+
+    const result = await generateSelfEvolvedModule({
+      prompt,
+      category,
+      previousCode,
+      feedback,
+      runtimeError,
+    });
+
+    return res.json({
+      success: true,
+      module: result,
+    });
+  } catch (err: any) {
+    return res.status(500).json({
+      success: false,
+      error: err?.message || 'Failed to generate evolved module',
     });
   }
 });

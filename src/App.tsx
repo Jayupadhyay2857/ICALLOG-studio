@@ -30,6 +30,7 @@ import { MemeGifStudio } from './components/MemeGifStudio.tsx';
 import { ProfileSettingsModal, ProfileTab } from './components/ProfileSettingsModal.tsx';
 import { MediaMixerStudio } from './components/MediaMixerStudio.tsx';
 import { MediaEditorTrimmerStudio, MediaEditorMode } from './components/MediaEditorTrimmerStudio.tsx';
+import { SelfEvolvingStudio } from './components/SelfEvolvingStudio.tsx';
 import { SongMusicStudio } from './components/SongMusicStudio.tsx';
 import { ProjectsHub } from './components/ProjectsHub.tsx';
 import { WelcomeBlog } from './components/WelcomeBlog.tsx';
@@ -817,6 +818,9 @@ export default function App() {
             initialMode={mediaEditorMode}
             onNotify={notify}
           />
+        )}
+        {activeTab === 'self_evolving' && (
+          <SelfEvolvingStudio onNotify={notify} />
         )}
         {activeTab === 'chat_mentor' && <ChatMentor onNotify={notify} />}
         {activeTab === 'user_manual' && (

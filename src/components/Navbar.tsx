@@ -281,12 +281,16 @@ Thank you for building with AI Studio!
       // Toast feedback
       const toast = document.createElement('div');
       toast.className = 'fixed bottom-5 right-5 z-[9999] px-4 py-2.5 rounded-xl bg-slate-900 border border-emerald-400 text-emerald-300 text-xs font-bold shadow-2xl flex items-center gap-2 animate-bounce';
-      toast.innerHTML = '<span>📦</span> <span>Workspace assets exported successfully as ZIP archive!</span>';
+      toast.textContent = '📦 Workspace assets exported successfully as ZIP archive!';
       document.body.appendChild(toast);
       setTimeout(() => toast.remove(), 3000);
     } catch (err) {
       console.error('Failed to export project archive:', err);
-      alert('Failed to generate project zip archive.');
+      const errToast = document.createElement('div');
+      errToast.className = 'fixed bottom-5 right-5 z-[9999] px-4 py-2.5 rounded-xl bg-slate-900 border border-rose-400 text-rose-300 text-xs font-bold shadow-2xl flex items-center gap-2';
+      errToast.textContent = 'Failed to generate project zip archive.';
+      document.body.appendChild(errToast);
+      setTimeout(() => errToast.remove(), 3500);
     } finally {
       setIsExporting(false);
     }
@@ -606,6 +610,16 @@ Thank you for building with AI Studio!
       icon: <Scissors className="w-4 h-4 text-pink-400" />,
       tab: 'media_editor',
       badge: 'Cut/Crop',
+    },
+    {
+      id: 'self_evolving_studio_search',
+      title: 'Self-Evolving Feature Studio (Deploy-Safe Sandbox)',
+      description: 'Describe any new tool, calculator, tracker, or mini-game — writes code, scans safety/syntax, auto-heals errors, and runs safely in an isolated sandbox',
+      category: 'Creative Media',
+      itemType: 'tool',
+      icon: <Sparkles className="w-4 h-4 text-cyan-400" />,
+      tab: 'self_evolving',
+      badge: 'Auto-Build',
     },
     {
       id: 'auto_dubbing_search',
@@ -1058,6 +1072,7 @@ Thank you for building with AI Studio!
     { id: 'image_studio', label: t('nav_image_studio'), icon: '🖼️' },
     { id: 'video_audio', label: t('nav_video_audio'), icon: '🎥' },
     { id: 'media_editor', label: 'Trim & Edit Studio', icon: '✂️', badge: 'Cut/Crop' },
+    { id: 'self_evolving', label: 'Self-Evolving Lab', icon: '🧬', badge: 'Safe AI' },
     { id: 'auto_dubbing', label: 'AI Dubbing & Subs', icon: '🎙️', badge: '18+ Lang' },
     { id: 'creator_marketplace', label: 'Creator Store', icon: '🏪', badge: 'Monetize' },
     { id: 'social_publisher', label: 'Social Publisher', icon: '📱', badge: 'Shorts/Reels' },
@@ -1268,7 +1283,7 @@ Thank you for building with AI Studio!
                 window.dispatchEvent(new Event('storage'));
                 const toast = document.createElement('div');
                 toast.className = 'fixed bottom-5 right-5 z-[9999] px-3.5 py-2 rounded-xl bg-slate-900 border border-emerald-500 text-emerald-300 text-xs font-bold shadow-2xl flex items-center gap-2 animate-bounce';
-                toast.innerHTML = '<span>⚡</span> <span>Instant Auto-Sync Triggered! All states and tools synced.</span>';
+                toast.textContent = '⚡ Instant Auto-Sync Triggered! All states and tools synced.';
                 document.body.appendChild(toast);
                 setTimeout(() => toast.remove(), 2500);
               }}

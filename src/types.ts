@@ -20,6 +20,7 @@ export type ActiveTab =
   | 'image_studio'
   | 'video_audio'
   | 'media_editor'
+  | 'self_evolving'
   | 'film_studio'
   | 'media_mixer'
   | 'song_studio'

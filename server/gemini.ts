@@ -2655,6 +2655,138 @@ Platform context: ICALL-OG offers 32+ integrated creative studios including Zero
   };
 }
 
+export interface SelfEvolvedModulePayload {
+  prompt: string;
+  category?: 'tool' | 'calculator' | 'game' | 'tracker' | 'utility' | 'creative';
+  previousCode?: string;
+  feedback?: string;
+  runtimeError?: string;
+}
 
+export interface SelfEvolvedModuleOutput {
+  title: string;
+  description: string;
+  icon: string;
+  category: 'tool' | 'calculator' | 'game' | 'tracker' | 'utility' | 'creative';
+  code: string;
+  source: 'gemini-helium' | 'fallback';
+}
 
+export async function generateSelfEvolvedModule(
+  payload: SelfEvolvedModulePayload
+): Promise<SelfEvolvedModuleOutput> {
+  const prompt = (payload.prompt || '').trim().slice(0, 1200);
+  const category = payload.category || 'tool';
+  const previousCode = (payload.previousCode || '').slice(0, 28000);
+  const feedback = (payload.feedback || '').trim().slice(0, 800);
+  const runtimeError = (payload.runtimeError || '').trim().slice(0, 800);
 
+  const client = getGeminiClient();
+  if (!client) {
+    return {
+      title: prompt.slice(0, 56) || 'Evolved Module',
+      description: 'Generated locally while remote AI model is unavailable.',
+      icon: '⚡',
+      category,
+      code: '',
+      source: 'fallback',
+    };
+  }
+
+  const modeLines: string[] = [];
+  if (previousCode) {
+    modeLines.push('EXISTING HTML MODULE TO EVOLVE/REPAIR:\n' + previousCode);
+  }
+  if (runtimeError) {
+    modeLines.push('RUNTIME ERROR REPORTED BY SANDBOX (MUST FIX):\n' + runtimeError);
+  }
+  if (feedback) {
+    modeLines.push('USER IMPROVEMENT / FEEDBACK REQUEST:\n' + feedback);
+  }
+
+  const instruction = `You are building a single, completely self-contained HTML5 + inline CSS + inline vanilla JavaScript mini-app that runs inside a strict sandboxed iframe (<iframe sandbox="allow-scripts"> with connect-src 'none').
+
+USER REQUEST:
+"${prompt}"
+Target Category: "${category}"
+
+${modeLines.join('\n\n')}
+
+STRICT SAFETY & RELIABILITY RULES:
+1. Output a complete valid <!doctype html> document with all CSS in <style> and all JS in a single <script> tag at the end of <body>.
+2. ZERO external dependencies: no CDN links, no <script src>, no external fonts, no external image URLs.
+3. ZERO blocked APIs: do NOT use localStorage, sessionStorage, document.cookie, fetch, XMLHttpRequest, WebSocket, eval, new Function, window.parent, window.top, or document.write.
+4. Keep state in plain JS variables in memory.
+5. Prefer textContent / createElement instead of innerHTML when rendering user input.
+6. Give every <input>, <select>, and <textarea> a unique id and name attribute.
+7. Design a clean, modern dark UI (#0b1120 background, #111827 card, #06b6d4 cyan accent, #f8fafc text, rounded corners, responsive layout) that works smoothly on mobile and desktop with zero console errors.`;
+
+  const schema = {
+    type: 'object',
+    properties: {
+      title: { type: 'string', description: 'Short 2-5 word title for the mini-app.' },
+      description: { type: 'string', description: 'One concise sentence explaining what it does.' },
+      icon: { type: 'string', description: 'A single emoji representing the mini-app.' },
+      category: {
+        type: 'string',
+        description: 'One of: tool, calculator, game, tracker, utility, creative',
+      },
+      htmlCode: {
+        type: 'string',
+        description: 'Complete self-contained HTML/CSS/JS document following every rule.',
+      },
+    },
+    required: ['title', 'description', 'icon', 'category', 'htmlCode'],
+  };
+
+  try {
+    const interaction = await client.interactions.create(
+      {
+        model: 'gemini-helium',
+        input: instruction,
+        store: false,
+        generation_config: {
+          thinking_level: 'low',
+        },
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema,
+        },
+      },
+      { timeout: 25000, maxRetries: 0 }
+    );
+
+    const rawText = (interaction.output_text || '').trim();
+    if (!rawText) {
+      throw new Error('Empty AI response');
+    }
+    const cleaned = rawText.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
+    const parsed = JSON.parse(cleaned);
+    const validCategories = ['tool', 'calculator', 'game', 'tracker', 'utility', 'creative'];
+    const outCat = validCategories.includes(parsed.category) ? parsed.category : category;
+    const htmlCode = typeof parsed.htmlCode === 'string' ? parsed.htmlCode.trim() : '';
+    if (!htmlCode) {
+      throw new Error('No HTML generated');
+    }
+
+    return {
+      title: String(parsed.title || prompt.slice(0, 48)).slice(0, 72),
+      description: String(parsed.description || 'Sandboxed interactive feature module.').slice(0, 220),
+      icon: String(parsed.icon || '⚡').slice(0, 6),
+      category: outCat,
+      code: htmlCode.slice(0, 75000),
+      source: 'gemini-helium',
+    };
+  } catch (err) {
+    console.warn(`generateSelfEvolvedModule fallback: ${getShortErrorReason(err)}`);
+    return {
+      title: prompt.slice(0, 56) || 'Evolved Module',
+      description: 'Generated locally while remote AI model is unavailable.',
+      icon: '⚡',
+      category,
+      code: '',
+      source: 'fallback',
+    };
+  }
+}
